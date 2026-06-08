@@ -15,7 +15,6 @@
   },
   "dependencies": {
     "@cloudflare/vite-plugin": "^1.26.0",
-    "@mozilla/readability": "^0.6.0",
     "@tailwindcss/vite": "^4.1.18",
     "@tanstack/react-devtools": "latest",
     "@tanstack/react-router": "latest",
@@ -23,7 +22,6 @@
     "@tanstack/react-router-ssr-query": "latest",
     "@tanstack/react-start": "latest",
     "@tanstack/router-plugin": "^1.132.0",
-    "linkedom": "^0.18.12",
     "lucide-react": "^0.545.0",
     "lunar-typescript": "^1.8.6",
     "react": "^19.2.0",

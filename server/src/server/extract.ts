@@ -1,6 +1,4 @@
 import { env } from 'cloudflare:workers'
-import { Readability } from '@mozilla/readability'
-import { parseHTML } from 'linkedom'
 
 export interface ExtractedArticle {
   url: string
@@ -17,7 +15,7 @@ export function countWords(text: string): number {
   return cjk + latin
 }
 
-// ---------- primary: our crawl service (search1api) ----------
+// ---------- crawl service (search1api) ----------
 
 interface CrawlResult {
   title?: string
@@ -27,7 +25,7 @@ interface CrawlResult {
 
 async function crawl(url: string): Promise<CrawlResult | null> {
   const token = (env as { SEARCH1API_TOKEN?: string }).SEARCH1API_TOKEN
-  if (!token) return null
+  if (!token) throw new Error('SEARCH1API_TOKEN not configured')
   const res = await fetch('https://api.search1api.com/crawl', {
     method: 'POST',
     headers: {
@@ -72,84 +70,27 @@ function markdownToText(md: string): string {
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
-// ---------- fallback: fetch + Mozilla Readability ----------
-
-const BLOCK_TAGS = new Set([
-  'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
-  'LI', 'BLOCKQUOTE', 'PRE', 'FIGCAPTION',
-])
-
-function htmlToText(html: string): string {
-  const { document } = parseHTML(`<body>${html}</body>`)
-  const blocks: string[] = []
-  for (const el of document.querySelectorAll('*')) {
-    if (!BLOCK_TAGS.has(el.tagName)) continue
-    if (el.querySelector(Array.from(BLOCK_TAGS).join(','))) continue
-    const text = (el.textContent || '').replace(/\s+/g, ' ').trim()
-    if (text) blocks.push(text)
-  }
-  let text = blocks.join('\n\n')
-  if (!text) text = (document.body?.textContent || '').replace(/\n{3,}/g, '\n\n').trim()
-  return text
-}
-
-async function extractWithReadability(url: string): Promise<ExtractedArticle> {
-  const res = await fetch(url, {
-    headers: {
-      'user-agent':
-        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
-      accept: 'text/html,application/xhtml+xml',
-    },
-    redirect: 'follow',
-  })
-  if (!res.ok) throw new Error(`fetch failed: ${res.status} ${res.statusText}`)
-  const html = await res.text()
-
-  const { document } = parseHTML(html)
-  const parsed = new Readability(document).parse()
-  if (!parsed || !parsed.content) {
-    const title = document.querySelector('title')?.textContent?.trim() || url
-    const body = (document.body?.textContent || '').replace(/\s+/g, ' ').trim()
-    return { url, title, byline: null, excerpt: null, content: body, wordCount: countWords(body) }
-  }
-  const content = htmlToText(parsed.content)
-  return {
-    url,
-    title: (parsed.title || document.querySelector('title')?.textContent || url).trim(),
-    byline: parsed.byline?.trim() || parsed.siteName?.trim() || null,
-    excerpt: parsed.excerpt?.trim() || null,
-    content,
-    wordCount: countWords(content),
-  }
-}
-
 // ---------- public ----------
 
 export async function extractArticle(rawUrl: string): Promise<ExtractedArticle> {
   const url = new URL(rawUrl).toString() // throws on invalid url
 
-  // Primary: our crawl service (handles JS-rendered pages, returns Markdown).
-  try {
-    const r = await crawl(url)
-    if (r?.content && r.content.trim()) {
-      const title = (r.title || url).trim()
-      let content = markdownToText(r.content)
-      // crawled content often repeats the title as its first heading line
-      const nl = content.indexOf('\n')
-      const firstLine = (nl === -1 ? content : content.slice(0, nl)).trim()
-      if (firstLine === title) content = content.slice(nl === -1 ? content.length : nl).trim()
-      return {
-        url,
-        title,
-        byline: null,
-        excerpt: content.slice(0, 100) || null,
-        content,
-        wordCount: countWords(content),
-      }
-    }
-  } catch {
-    // fall through to Readability
+  const r = await crawl(url)
+  if (!r?.content || !r.content.trim()) {
+    throw new Error('crawl returned empty content')
   }
-
-  return extractWithReadability(url)
+  const title = (r.title || url).trim()
+  let content = markdownToText(r.content)
+  // crawled content often repeats the title as its first heading line
+  const nl = content.indexOf('\n')
+  const firstLine = (nl === -1 ? content : content.slice(0, nl)).trim()
+  if (firstLine === title) content = content.slice(nl === -1 ? content.length : nl).trim()
+  return {
+    url,
+    title,
+    byline: null,
+    excerpt: content.slice(0, 100) || null,
+    content,
+    wordCount: countWords(content),
+  }
 }

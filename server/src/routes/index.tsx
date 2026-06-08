@@ -89,7 +89,7 @@ function App() {
           disabled={busy}
           className="rounded-xl bg-[var(--lagoon-deep)] px-5 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
         >
-          {busy ? '抽取中…' : '添加'}
+          {busy ? '提交中…' : '添加'}
         </button>
       </form>
       {error && (
@@ -155,6 +155,12 @@ function Empty({ children }: { children: React.ReactNode }) {
 
 type Summary = Awaited<ReturnType<typeof listArticlesFn>>[number]
 
+const PROC_LABEL: Record<string, string> = {
+  fetching: '抓取中…',
+  pending: '翻译中…',
+  failed: '处理失败',
+}
+
 function Card({
   article: a,
   dim,
@@ -166,6 +172,16 @@ function Card({
   onToggle: () => void
   onDelete: () => void
 }) {
+  const processing = a.proc === 'fetching' || a.proc === 'pending'
+  const procLabel = PROC_LABEL[a.proc]
+  const meta = processing
+    ? [procLabel, fmtDate(a.created_at)]
+    : [
+        a.byline,
+        a.proc === 'failed' ? procLabel : `${a.word_count} 字`,
+        a.proc === 'failed' ? null : `约 ${readingMinutes(a.word_count)} 分钟`,
+        fmtDate(a.created_at),
+      ]
   return (
     <article
       className={`island-shell flex items-start gap-3 rounded-2xl p-4 ${
@@ -173,22 +189,21 @@ function Card({
       }`}
     >
       <div className="min-w-0 flex-1">
-        <Link
-          to="/read/$id"
-          params={{ id: String(a.id) }}
-          className="block truncate text-sm font-semibold text-[var(--sea-ink)] no-underline hover:underline"
-        >
-          {a.title || a.url}
-        </Link>
+        {processing ? (
+          <span className="block truncate text-sm font-semibold text-[var(--sea-ink-soft)]">
+            {a.title || a.url}
+          </span>
+        ) : (
+          <Link
+            to="/read/$id"
+            params={{ id: String(a.id) }}
+            className="block truncate text-sm font-semibold text-[var(--sea-ink)] no-underline hover:underline"
+          >
+            {a.title || a.url}
+          </Link>
+        )}
         <p className="mt-1 truncate text-xs text-[var(--sea-ink-soft)]">
-          {[
-            a.byline,
-            `${a.word_count} 字`,
-            `约 ${readingMinutes(a.word_count)} 分钟`,
-            fmtDate(a.created_at),
-          ]
-            .filter(Boolean)
-            .join(' · ')}
+          {meta.filter(Boolean).join(' · ')}
         </p>
       </div>
       <div className="flex shrink-0 gap-2">

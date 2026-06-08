@@ -3,12 +3,11 @@ import { waitUntil } from 'cloudflare:workers'
 import {
   deleteArticle,
   getArticle,
-  insertArticle,
+  insertUrl,
   listArticles,
   setStatus,
 } from './db'
-import { extractArticle } from './extract'
-import { processPending } from './process'
+import { processQueue } from './process'
 
 export const listArticlesFn = createServerFn({ method: 'GET' }).handler(
   async () => {
@@ -24,12 +23,17 @@ export const addArticleFn = createServerFn({ method: 'POST' })
   .inputValidator((d: { url: string }) => {
     const url = (d?.url || '').trim()
     if (!url) throw new Error('请输入文章 URL')
-    return { url }
+    try {
+      return { url: new URL(url).toString() } // validate only; no network
+    } catch {
+      throw new Error('URL 格式不正确')
+    }
   })
   .handler(async ({ data }) => {
-    const extracted = await extractArticle(data.url)
-    const row = await insertArticle(extracted)
-    waitUntil(processPending(1)) // start translating/summarizing now; cron backstops
+    // Record the URL and return immediately; crawl + translate run in the
+    // background (waitUntil now, cron backstops).
+    const row = await insertUrl(data.url)
+    waitUntil(processQueue(1))
     return row
   })
 

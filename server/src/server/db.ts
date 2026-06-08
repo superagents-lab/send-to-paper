@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers'
 import type { ExtractedArticle } from './extract'
 
-export type ProcState = 'pending' | 'done' | 'failed'
+export type ProcState = 'fetching' | 'pending' | 'done' | 'failed'
 
 export interface ArticleRow {
   id: number
@@ -24,33 +24,47 @@ export type ArticleSummary = Omit<ArticleRow, 'content' | 'orig_content'>
 
 const db = () => env.DB
 
-export async function insertArticle(a: ExtractedArticle): Promise<ArticleRow> {
+// Ingest is async: record just the URL and return immediately. The background
+// queue crawls (fetching -> pending), then translates (pending -> done/failed).
+export async function insertUrl(url: string): Promise<ArticleRow> {
   const now = Math.floor(Date.now() / 1000)
-  // Store the raw extracted text in both content (fallback) and orig_content;
-  // the background job rewrites content with the translated/tidied version.
   const result = await db()
     .prepare(
       `INSERT INTO articles
          (url, title, byline, excerpt, content, orig_content, word_count, status, created_at, proc)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'unread', ?, 'pending')
+       VALUES (?, '', NULL, NULL, '', NULL, 0, 'unread', ?, 'fetching')
        RETURNING *`,
     )
-    .bind(a.url, a.title, a.byline, a.excerpt, a.content, a.content, a.wordCount, now)
+    .bind(url, now)
     .first<ArticleRow>()
   if (!result) throw new Error('insert failed')
   return result
 }
 
-// Feed: only articles that finished processing (done or failed — failed still
-// shows the original text so nothing is lost). Pending ones stay hidden.
+// Crawl finished: fill in the extracted text and hand off to translation.
+// Reset attempts so the translate stage gets its own retry budget.
+export async function fetchedArticle(id: number, a: ExtractedArticle): Promise<void> {
+  await db()
+    .prepare(
+      `UPDATE articles
+         SET title = ?, byline = ?, excerpt = ?, content = ?, orig_content = ?,
+             word_count = ?, attempts = 0, proc = 'pending'
+       WHERE id = ?`,
+    )
+    .bind(a.title, a.byline, a.excerpt, a.content, a.content, a.wordCount, id)
+    .run()
+}
+
+// Feed: show everything, including in-progress items (fetching/pending) so the
+// user gets immediate feedback after submitting. The UI renders a status chip.
 export async function listArticles(
   status?: 'unread' | 'read',
 ): Promise<ArticleSummary[]> {
-  const where = ["proc IN ('done','failed')"]
+  const where: string[] = []
   if (status) where.push('status = ?')
   const sql = `SELECT id, url, title, byline, excerpt, word_count, status, created_at, read_at, proc, attempts
                FROM articles
-               WHERE ${where.join(' AND ')}
+               ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
                ORDER BY created_at DESC`
   const stmt = status ? db().prepare(sql).bind(status) : db().prepare(sql)
   const { results } = await stmt.all<ArticleSummary>()
@@ -85,6 +99,14 @@ export async function purgeOldRead(days: number): Promise<number> {
 
 // ---- background processing ----
 
+export async function listFetching(limit: number): Promise<ArticleRow[]> {
+  const { results } = await db()
+    .prepare("SELECT * FROM articles WHERE proc = 'fetching' ORDER BY created_at ASC LIMIT ?")
+    .bind(limit)
+    .all<ArticleRow>()
+  return results ?? []
+}
+
 export async function listPending(limit: number): Promise<ArticleRow[]> {
   const { results } = await db()
     .prepare("SELECT * FROM articles WHERE proc = 'pending' ORDER BY created_at ASC LIMIT ?")
@@ -107,9 +129,15 @@ export async function finishProcessing(
     .run()
 }
 
-// Record a failed attempt; give up (proc='failed', keep original content) after maxAttempts.
-export async function failAttempt(id: number, attempts: number, maxAttempts: number): Promise<void> {
-  const proc = attempts >= maxAttempts ? 'failed' : 'pending'
+// Record a failed attempt; retry from `retryState` until maxAttempts, then give
+// up (proc='failed'). retryState is 'fetching' for crawl, 'pending' for translate.
+export async function failAttempt(
+  id: number,
+  attempts: number,
+  maxAttempts: number,
+  retryState: ProcState = 'pending',
+): Promise<void> {
+  const proc = attempts >= maxAttempts ? 'failed' : retryState
   await db()
     .prepare('UPDATE articles SET attempts = ?, proc = ? WHERE id = ?')
     .bind(attempts, proc, id)

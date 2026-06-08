@@ -1,12 +1,20 @@
 import { env } from 'cloudflare:workers'
-import { countWords } from './extract'
-import { failAttempt, finishProcessing, listPending, type ArticleRow } from './db'
+import { countWords, extractArticle } from './extract'
+import {
+  failAttempt,
+  fetchedArticle,
+  finishProcessing,
+  listFetching,
+  listPending,
+  type ArticleRow,
+} from './db'
 
 const MODEL = '@cf/qwen/qwen3-30b-a3b-fp8'
 const CHUNK_CHARS = 3000 // translate in small pieces — long one-shot translation
 const MAX_CHUNKS = 8 //      makes the small model "lazy" and skip the body
 const SUMMARY_INPUT = 8000
 const MAX_ATTEMPTS = 3
+const MAX_FETCH_ATTEMPTS = 3
 
 // think=true: Qwen3 reasons first (needed for full-article translation, but it
 // burns tokens on a <think> block — give it room). think=false: direct answer,
@@ -110,9 +118,24 @@ async function processOne(a: ArticleRow): Promise<void> {
   }
 }
 
-// Process up to `limit` pending articles (from the cron scheduled handler).
-export async function processPending(limit = 3): Promise<number> {
+// Stage 1: crawl a freshly-submitted URL. On success the row flips to 'pending'
+// and gets picked up by the translate stage; on repeated failure -> 'failed'.
+async function fetchOne(a: ArticleRow): Promise<void> {
+  try {
+    const extracted = await extractArticle(a.url)
+    await fetchedArticle(a.id, extracted)
+  } catch (e) {
+    console.error(`[fetch] article ${a.id} failed:`, (e as Error).message)
+    await failAttempt(a.id, a.attempts + 1, MAX_FETCH_ATTEMPTS, 'fetching')
+  }
+}
+
+// Drain the queue: crawl pending URLs, then translate/summarize. A just-crawled
+// item turns 'pending' and is translated within the same pass.
+export async function processQueue(limit = 3): Promise<number> {
+  const fetching = await listFetching(limit)
+  for (const a of fetching) await fetchOne(a)
   const pending = await listPending(limit)
   for (const a of pending) await processOne(a)
-  return pending.length
+  return fetching.length + pending.length
 }

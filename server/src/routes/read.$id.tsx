@@ -54,6 +54,7 @@ function ReadPage() {
 
       <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--sea-ink-soft)]">
         <span>{article.word_count} 字</span>
+        {article.proc === 'fetching' && <span>· 抓取中…</span>}
         {article.proc === 'pending' && <span>· 翻译中…</span>}
         {article.proc === 'failed' && <span>· 翻译失败（显示原文）</span>}
         <a
@@ -78,7 +79,11 @@ function ReadPage() {
       )}
 
       <article className="mt-6">
-        <Paragraphs text={body} />
+        {article.proc === 'fetching' ? (
+          <p className="text-[var(--sea-ink-soft)]">正在抓取正文，稍后刷新…</p>
+        ) : (
+          <Paragraphs text={body} />
+        )}
       </article>
     </main>
   )

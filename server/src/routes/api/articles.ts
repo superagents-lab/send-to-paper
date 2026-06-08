@@ -1,14 +1,14 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { waitUntil } from 'cloudflare:workers'
 import { checkAuth, json } from '#/server/auth'
-import { extractArticle } from '#/server/extract'
-import { insertArticle, listArticles } from '#/server/db'
-import { processPending } from '#/server/process'
+import { insertUrl, listArticles } from '#/server/db'
+import { processQueue } from '#/server/process'
 
 export const Route = createFileRoute('/api/articles')({
   server: {
     handlers: {
-      // Ingest: { url } -> fetch, extract readable text, enqueue.
+      // Ingest: { url } -> record the URL and return immediately. Crawling +
+      // translation happen in the background (waitUntil now, cron as backstop).
       // Used by the iOS Shortcut / share sheet and any client.
       POST: async ({ request }) => {
         const denied = checkAuth(request)
@@ -27,28 +27,25 @@ export const Route = createFileRoute('/api/articles')({
         } catch {
           return json({ error: 'invalid body' }, 400)
         }
+        url = (url || '').trim()
         if (!url) return json({ error: 'missing url' }, 400)
-
+        // Cheap synchronous validation only — no network. Bad URLs still 400.
         try {
-          const extracted = await extractArticle(url)
-          const row = await insertArticle(extracted)
-          // Fast path: start processing this article in the background now;
-          // the cron trigger is the backstop if this is cut off.
-          waitUntil(processPending(1))
-          return json(
-            {
-              id: row.id,
-              title: row.title,
-              status: 'queued', // translating/summarizing in the background
-            },
-            201,
-          )
-        } catch (err) {
-          return json(
-            { error: 'extract failed', detail: String((err as Error).message) },
-            502,
-          )
+          url = new URL(url).toString()
+        } catch {
+          return json({ error: 'invalid url' }, 400)
         }
+
+        const row = await insertUrl(url)
+        // Kick the queue now; the cron trigger is the backstop if this is cut off.
+        waitUntil(processQueue(1))
+        return json(
+          {
+            id: row.id,
+            status: 'queued', // crawling + translating in the background
+          },
+          201,
+        )
       },
 
       // Admin/debug listing (full queue).
