@@ -37,6 +37,18 @@ static int gLineH = 44;  // body line pitch, computed from the actual font
 static const int LIST_TOP = 108;
 static const int LIST_ROW_H = 128;
 
+// list header: a tappable ↻ refresh icon (top-right), inline with the sync time
+static const int REFRESH_R = 13;   // refresh icon radius
+
+// list pagination
+static const int PAGE_SIZE = 6;    // articles per list page
+static const int FOOTER_H = 84;    // bottom strip: pagination + battery
+
+// Cache-first auto-sync: after landing on the list, wait this long before the
+// background refresh kicks in — long enough to tap into an article first (which
+// defers the sync until you return to the list).
+static const uint32_t AUTO_SYNC_GRACE_MS = 1200;
+
 // ---- state ----
 enum Screen { SCREEN_LIST, SCREEN_READER };
 static Screen screen = SCREEN_LIST;
@@ -54,6 +66,13 @@ static int page = 0, totalPages = 1, linesPerPage = 1;
 
 static uint32_t lastActivity = 0;
 static String gSyncStatus;  // shown on the list: last sync result + time
+
+// Cache-first auto-sync state. gNeedSync is armed once at boot; it fires when we
+// are on the list and AUTO_SYNC_GRACE_MS has passed since we (re)entered it.
+static bool gNeedSync = false;
+static uint32_t gListEnteredMs = 0;  // millis when the list screen was last shown
+
+static int gListPage = 0;  // current list page (0-based)
 
 // reading stats
 static ReadingStats gStats;
@@ -157,21 +176,57 @@ static String fit(const String& s, int maxW) {
   return out + "…";
 }
 
+// A small clockwise "reload" glyph: a ring open at the top with an arrowhead.
+static void drawRefreshIcon(int cx, int cy) {
+  const int r = REFRESH_R;
+  canvas.drawCircle(cx, cy, r, TFT_BLACK);
+  canvas.drawCircle(cx, cy, r - 1, TFT_BLACK);  // 2px ring
+  canvas.fillRect(cx - 3, cy - r - 2, 13, 7, TFT_WHITE);  // gap at the top
+  // arrowhead at the right side of the gap, pointing down (clockwise motion)
+  canvas.fillTriangle(cx + 2, cy - r - 3, cx + 13, cy - r - 3, cx + 8, cy - r + 7,
+                      TFT_BLACK);
+}
+
 static void drawList() {
   screen = SCREEN_LIST;
+  gListEnteredMs = millis();
   canvas.fillSprite(TFT_WHITE);
   canvas.setTextColor(TFT_BLACK, TFT_WHITE);
 
-  // header: title (left) + last sync status (right)
+  // header: title (left) + sync time and a tappable ↻ refresh icon (right),
+  // all on one row.
+  // All three header elements share one vertical center (hcy) so they line up
+  // despite different font sizes: title (left) · battery (center) · time+↻ (right)
+  const int hcy = 34;
+  canvas.setTextColor(TFT_BLACK, TFT_WHITE);
   useFont(UI_PX);
-  canvas.setCursor(MARGIN_X, 28);
-  canvas.print(String("稍后读  (") + feed.size() + ")");
-  if (gSyncStatus.length()) {
-    useFont(22);
-    canvas.setTextDatum(top_right);
-    canvas.drawString(gSyncStatus, SW - MARGIN_X, 34);
-    canvas.setTextDatum(top_left);
+  canvas.setTextDatum(middle_left);
+  {
+    String title = String("稍后读  (") + feed.size() + ")";
+    canvas.drawString(title, MARGIN_X, hcy);
   }
+  {
+    String bat = batteryText();
+    if (bat.length()) {
+      useFont(20);
+      canvas.setTextDatum(middle_center);
+      canvas.drawString(bat, SW / 2, hcy);
+    }
+  }
+  {
+    int icx = SW - MARGIN_X - REFRESH_R;
+    drawRefreshIcon(icx, hcy);
+    if (gSyncStatus.length()) {
+      int textRight = icx - REFRESH_R - 12;
+      useFont(20);
+      canvas.setTextDatum(middle_right);
+      // clip to the right zone — a long (legacy) status can't reach the battery
+      canvas.setClipRect(320, 10, textRight + 4 - 320, 48);
+      canvas.drawString(gSyncStatus, textRight, hcy);
+      canvas.clearClipRect();
+    }
+  }
+  canvas.setTextDatum(top_left);
   canvas.drawFastHLine(MARGIN_X, LIST_TOP - 22, SW - 2 * MARGIN_X, TFT_BLACK);
 
   if (feed.empty()) {
@@ -183,11 +238,15 @@ static void drawList() {
     return;
   }
 
-  int maxRows = (SH - LIST_TOP - 20) / LIST_ROW_H;
-  listRows = min((int)feed.size(), maxRows);
+  int total = (int)feed.size();
+  int pages = (total + PAGE_SIZE - 1) / PAGE_SIZE;
+  if (gListPage >= pages) gListPage = pages - 1;
+  if (gListPage < 0) gListPage = 0;
+  int start = gListPage * PAGE_SIZE;
+  listRows = min(PAGE_SIZE, total - start);
   int innerW = SW - 2 * MARGIN_X;
   for (int i = 0; i < listRows; i++) {
-    const FeedItem& it = feed[i];
+    const FeedItem& it = feed[start + i];
     int y = LIST_TOP + i * LIST_ROW_H;
     useFont(LIST_TITLE_PX);
     canvas.setCursor(MARGIN_X, y);
@@ -205,20 +264,25 @@ static void drawList() {
                       canvas.color888(140, 140, 140));
   }
 
-  // footer: two lines — reading stats (left) + battery / hint (right)
-  canvas.drawFastHLine(MARGIN_X, SH - 64, SW - 2 * MARGIN_X, TFT_LIGHTGRAY);
-  useFont(20);
-  canvas.setTextDatum(bottom_left);
-  canvas.drawString(
-      "今日 " + fmtDuration(gStats.todaySec) + " · " + fmtWords(gStats.todayWords),
-      MARGIN_X, SH - 38);
-  canvas.drawString(
-      "累计 " + fmtDuration(gStats.totalSec) + " · " + fmtWords(gStats.totalWords),
-      MARGIN_X, SH - 10);
-  canvas.setTextDatum(bottom_right);
-  String bat = batteryText();
-  if (bat.length()) canvas.drawString(bat, SW - MARGIN_X, SH - 38);
-  canvas.drawString("点按阅读 · 侧键刷新", SW - MARGIN_X, SH - 10);
+  // footer: a single, vertically-centered row — 上一页 (left) / 页码·电量
+  // (center) / 下一页 (right).
+  canvas.drawFastHLine(MARGIN_X, SH - FOOTER_H, SW - 2 * MARGIN_X, TFT_LIGHTGRAY);
+  int fy = SH - FOOTER_H / 2;  // vertical center of the footer band
+  useFont(22);
+  canvas.setTextColor(TFT_BLACK, TFT_WHITE);
+  if (gListPage > 0) {
+    canvas.setTextDatum(middle_left);
+    canvas.drawString("< 上一页", MARGIN_X, fy);
+  }
+  if (gListPage < pages - 1) {
+    canvas.setTextDatum(middle_right);
+    canvas.drawString("下一页 >", SW - MARGIN_X, fy);
+  }
+  // center: page indicator only (battery now lives in the header)
+  if (pages > 1) {
+    canvas.setTextDatum(middle_center);
+    canvas.drawString(String(gListPage + 1) + " / " + pages, SW / 2, fy);
+  }
   canvas.setTextDatum(top_left);
   pushCanvas();
 }
@@ -388,21 +452,32 @@ static void drawSleepCover() {
 
   // No almanac yet (not synced) — still show a clear standby card so sleep is
   // never mistaken for the live list.
+  const uint16_t rule = canvas.color888(110, 110, 110);
+
+  // No almanac yet (not synced) — still show a clear standby card so sleep is
+  // never mistaken for the live list.
   if (!hasAlm) {
     canvas.setTextDatum(middle_center);
     useFont(54);
-    canvas.drawString("稍后读", SW / 2, SH / 2 - 70);
+    canvas.drawString("稍后读", SW / 2, SH / 2 - 80);
     useFont(26);
-    canvas.drawString("待机中 · 按侧键唤醒", SW / 2, SH / 2);
+    canvas.drawString("待机中", SW / 2, SH / 2 - 10);
     String bat = batteryText();
-    if (bat.length()) canvas.drawString(bat, SW / 2, SH / 2 + 64);
+    if (bat.length()) canvas.drawString(bat, SW / 2, SH / 2 + 50);
+    useFont(28);
+    canvas.drawString(
+        "今日阅读 " + fmtDuration(gStats.todaySec) + " · " + fmtWords(gStats.todayWords),
+        SW / 2, SH / 2 + 140);
+    useFont(24);
+    canvas.drawString(
+        "累计 " + fmtDuration(gStats.totalSec) + " · " + fmtWords(gStats.totalWords),
+        SW / 2, SH / 2 + 184);
     canvas.setTextDatum(top_left);
     pushCanvas();
     return;
   }
 
   const int cx = SW / 2;
-  const uint16_t rule = canvas.color888(110, 110, 110);
 
   // Content is distributed across the full 540x960 portrait, not packed at
   // the top: date header → lunar hero → ganzhi → 宜/忌 → hint.
@@ -452,9 +527,19 @@ static void drawSleepCover() {
   if (ji.length() == 0) ji = "无";
   drawWrapped(ji, termX, y + 6, termW, 46);
 
-  useFont(24);
+  // reading stats: 今日 a touch larger than 累计, both solid black (no wake hint).
+  // Spaced to sit clearly inside the bottom border (~942): divider 848,
+  // 今日 baseline 892 (864-892), 累计 baseline 930 (906-930).
+  canvas.drawFastHLine(48, SH - 112, SW - 96, rule);
   canvas.setTextDatum(bottom_center);
-  canvas.drawString("按侧键唤醒", cx, SH - 28);
+  useFont(28);
+  canvas.drawString(
+      "今日阅读 " + fmtDuration(gStats.todaySec) + " · " + fmtWords(gStats.todayWords),
+      cx, SH - 68);
+  useFont(24);
+  canvas.drawString(
+      "累计 " + fmtDuration(gStats.totalSec) + " · " + fmtWords(gStats.totalWords),
+      cx, SH - 30);
   canvas.setTextDatum(top_left);
 
   pushCanvas();
@@ -469,13 +554,20 @@ static void drawSleepCover() {
 // so showing "同步中…" / a failure doesn't trigger a full-screen flash. The
 // canvas must already hold the current list.
 static void drawStatusOnly() {
-  const int sx = 248, sy = 14, sw = SW - sx, sh = 50;
+  // Only the sync-time text, inline left of the static ↻ icon. The icon (x≳486)
+  // and the title (x≲200) are left untouched, so the flip doesn't flash them.
+  const int icx = SW - MARGIN_X - REFRESH_R;
+  const int textRight = icx - REFRESH_R - 12;
+  // start the clear band right of the centered battery so it's never erased
+  const int sx = 320, sy = 16, sw = textRight - sx + 4, sh = 36;
   canvas.fillRect(sx, sy, sw, sh, TFT_WHITE);
   if (gSyncStatus.length()) {
-    useFont(22);
+    useFont(20);
     canvas.setTextColor(TFT_BLACK, TFT_WHITE);
-    canvas.setTextDatum(top_right);
-    canvas.drawString(gSyncStatus, SW - MARGIN_X, 34);
+    canvas.setTextDatum(middle_right);
+    canvas.setClipRect(sx, sy, sw, sh);
+    canvas.drawString(gSyncStatus, textRight, 34);
+    canvas.clearClipRect();
     canvas.setTextDatum(top_left);
   }
   M5.Display.setEpdMode(epd_mode_t::epd_fastest);
@@ -487,6 +579,7 @@ static void drawStatusOnly() {
 // partialStart=true: we're already on the list, so flip the status to "同步中…"
 // with a partial refresh. false: caller already drew the full list (boot).
 static void syncNow(bool partialStart = true) {
+  lastActivity = millis();  // a sync counts as activity (don't sleep right after)
   if (partialStart) {
     gSyncStatus = "同步中…";
     drawStatusOnly();
@@ -494,7 +587,7 @@ static void syncNow(bool partialStart = true) {
   if (!wifiConnect()) {
     Serial.println("[sync] wifi FAILED");
     wifiOff();
-    gSyncStatus = "× 同步失败，请重试";
+    gSyncStatus = "同步失败";
     saveSyncStatus(gSyncStatus);
     drawStatusOnly();  // list unchanged — only the status line needs updating
     return;
@@ -514,14 +607,19 @@ static void syncNow(bool partialStart = true) {
   if (!apiGetFeed(fresh, now)) {
     Serial.println("[feed] fetch FAILED");
     wifiOff();
-    gSyncStatus = "× 同步失败，请重试";
+    gSyncStatus = "同步失败";
     saveSyncStatus(gSyncStatus);
     drawStatusOnly();  // list unchanged — only the status line needs updating
     return;
   }
   feed = fresh;
   saveFeed(feed);
-  gSyncStatus = "● 已更新 " + (now.length() ? now : String("成功"));
+  // compact header status: time-only (drop the date) so it fits the right zone
+  // beside the centered battery readout.
+  String hm = now;
+  int sp = hm.lastIndexOf(' ');
+  if (sp >= 0) hm = hm.substring(sp + 1);
+  gSyncStatus = "更新 " + (hm.length() ? hm : String("成功"));
   saveSyncStatus(gSyncStatus);
   if (now.length() >= 5) statsRollover(now.substring(0, 5));  // "MM-DD" — reset "today"
   Serial.printf("[feed] %d articles @ %s\n", (int)feed.size(), now.c_str());
@@ -610,14 +708,31 @@ static void finishArticle() {
 
 // ---------- input ----------
 
-static void onListTap(int /*x*/, int y) {
+static void onListTap(int x, int y) {
+  // top-right corner = the ↻ refresh icon (generous hit area for e-ink touch)
+  if (y < LIST_TOP - 22 && x > SW / 2) {
+    syncNow();
+    return;
+  }
   if (feed.empty()) {
     syncNow();
     return;
   }
+  // footer = pagination: left third -> prev page, right third -> next page
+  if (y >= SH - FOOTER_H) {
+    int pages = ((int)feed.size() + PAGE_SIZE - 1) / PAGE_SIZE;
+    if (x < SW / 3 && gListPage > 0) {
+      gListPage--;
+      drawList();
+    } else if (x > SW * 2 / 3 && gListPage < pages - 1) {
+      gListPage++;
+      drawList();
+    }
+    return;
+  }
   if (y < LIST_TOP) return;
-  int idx = (y - LIST_TOP) / LIST_ROW_H;
-  if (idx >= 0 && idx < listRows) openArticle(idx);
+  int row = (y - LIST_TOP) / LIST_ROW_H;
+  if (row >= 0 && row < listRows) openArticle(gListPage * PAGE_SIZE + row);
 }
 
 static void readerPrev() {
@@ -692,12 +807,14 @@ void setup() {
     Serial.printf("[font] vlw %s\n", gHasVlw ? "loaded(mmap)" : "absent->efont");
   }
 
-  // Boot: show the cached list instantly and stay interactive — no auto-sync.
-  // Reading shouldn't wait on the network; press the side button to sync.
+  // Boot: show the cached list instantly, then refresh in the background.
+  // Reading never waits on the network — the sync is deferred while you're in
+  // an article and runs when you return to the list (see loop()).
   loadCachedFeed(feed);
   loadStats(gStats);
   gSyncStatus = loadSyncStatus();  // last sync result, e.g. "● 已更新 06-05 12:07"
-  drawList();
+  drawList();                      // sets gListEnteredMs
+  gNeedSync = true;                // arm cache-first auto-sync
   lastActivity = millis();
 }
 
@@ -715,11 +832,18 @@ void loop() {
     else onReaderTap(t.x, t.y);
   }
 
-  // side (power) button: reader -> next page, list -> sync/refresh
-  if (M5.BtnPWR.wasClicked()) {
-    lastActivity = millis();
-    if (screen == SCREEN_READER) readerNext();
-    else syncNow();
+  // NOTE: PaperS3's side key is a hardware power/reset key — M5.BtnPWR can't be
+  // read in software on this board (PMIC = pmic_adc, no button support). So
+  // there is no in-app side-key handling; pressing it resets the device, which
+  // boots cache-first and auto-syncs below. In-app actions are touch-only.
+
+  // Cache-first auto-sync: armed at boot, fires once we're settled on the list.
+  // If you tapped into an article first, screen != LIST defers it until you
+  // return — so reading is never interrupted and the list refreshes on return.
+  if (gNeedSync && screen == SCREEN_LIST &&
+      millis() - gListEnteredMs >= AUTO_SYNC_GRACE_MS) {
+    gNeedSync = false;
+    syncNow();
   }
 
   // inactivity -> deep sleep. Leave the current page on screen: e-ink holds
