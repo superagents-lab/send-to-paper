@@ -26,13 +26,10 @@
 			"database_name": "papers3-reader",
 			"database_id": "0c4e1104-ac07-468f-a10f-d430f624de2c"
 		}
-	],
-	"routes": [
-		{
-			"pattern": "papers3.fatwang2.com",
-			"custom_domain": true
-		}
 	]
+	// Custom domain: attach it once in the Cloudflare dashboard
+	// (Workers → Settings → Domains & Routes). Deploys won't touch it,
+	// and the default *.workers.dev URL works out of the box.
 	/**
 	 * Smart Placement
 	 * https://developers.cloudflare.com/workers/configuration/smart-placement/#smart-placement
