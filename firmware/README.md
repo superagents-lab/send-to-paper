@@ -1,82 +1,81 @@
-# PaperS3 Reader — 设备固件
+# PaperS3 Reader — device firmware
 
-M5Stack PaperS3 上的稍后读阅读器。开机秒开缓存列表 → 触摸选文 → 墨水屏分页阅读 → 标记已读；空闲休眠显示当日黄历。
+A read-later client for the M5Stack PaperS3. Boots instantly into the cached list → tap an article → paged e-ink reading → mark read. Idle? It deep-sleeps behind a daily almanac standby screen.
 
-- **框架**：Arduino（ESP32-S3）via PlatformIO
-- **显示/触摸**：M5Unified + M5GFX（自动识别 PaperS3 墨水屏 + GT911 触摸，新版无需 epdiy）
-- **字体**：STHeiti 黑体生成的抗锯齿 VLW 字库（缺失时回退内置 efont）
+- **Framework**: Arduino (ESP32-S3) via PlatformIO
+- **Display/touch**: M5Unified + M5GFX (auto-detects the PaperS3 panel + GT911 touch)
+- **Font**: anti-aliased VLW CJK font (falls back to the built-in bitmap efont if absent)
 
-## 配置
+## Configuration
 
 ```bash
-cp src/config.example.h src/config.h   # 已 gitignore
+cp src/config.example.h src/config.h   # gitignored
 ```
 
-`src/config.h`：`WIFI_SSID`/`WIFI_PASS`（你的 2.4G Wi-Fi）、`SERVER_BASE`（默认 `https://papers3.fatwang2.com`）、
-`READER_TOKEN`（与服务端一致）、`SLEEP_AFTER_MINUTES`（无操作几分钟后深睡，0=不睡）。
+`src/config.h`: `WIFI_SSID` / `WIFI_PASS` (your 2.4 GHz network), `SERVER_BASE` (your deployed server, e.g. `https://your-domain.example.com`), `READER_TOKEN` (must match the server's secret), `SLEEP_AFTER_MINUTES` (deep sleep after N idle minutes, 0 = never).
 
-> 仓库里的 `config.h` 已预置正确的 `SERVER_BASE`/`READER_TOKEN`，只需填 Wi-Fi。
-
-## 编译与烧录
+## Build & flash
 
 ```bash
-pio run                 # 编译
-pio run -t upload       # 烧录（USB-C 连接）
+pio run                 # build
+pio run -t upload       # flash over USB-C
 ```
 
-> ⚠️ 设备空闲 `SLEEP_AFTER_MINUTES` 分钟后深睡，USB 串口会消失、无法烧录。
-> 烧录前先**单击侧键唤醒**，或**长按侧键进下载模式**（背面红灯闪）。
+> ⚠️ After `SLEEP_AFTER_MINUTES` idle minutes the device deep-sleeps and its USB serial port disappears.
+> Before flashing, **single-press the side key to wake it**, or **hold the side key for download mode** (red LED blinks on the back).
 
-串口日志不能用 `pio device monitor`（需 TTY），用仓库脚本：`python3 /tmp/read_serial.py`（注意每次会复位设备）。
+## Anti-aliased CJK font (VLW)
 
-## 抗锯齿中文字库（VLW）
+Body text uses an anti-aliased VLW font generated from a system font. It lives in a dedicated raw `font` flash partition and is **memory-mapped (zero RAM)**; if the partition is empty the firmware falls back to the built-in bitmap efont. Coverage: ASCII + GB2312 (~6763 CJK chars) + common punctuation.
 
-正文用从系统 STHeiti 黑体生成的抗锯齿 VLW 字库，放在独立的 `font` 原始 flash 分区，**内存映射读取（零 RAM）**；
-分区为空时自动回退内置点阵 efont。覆盖 ASCII + GB2312（约 6763 汉字）+ 常用标点符号。
-
-**换字体/字号时重做**：
+Regenerate when changing font or size:
 ```bash
-python3 tools/generate_vlw.py          # 生成 data/font.vlw（默认 STHeiti 34px，约 6.8MB）
-pio run -t upload                      # 烧 app（含分区表）
+python3 tools/generate_vlw.py          # writes data/font.vlw (34 px, ~6.8 MB)
+pio run -t upload                      # flash the app (includes the partition table)
 python3 ~/.platformio/packages/tool-esptoolpy/esptool.py \
   --chip esp32s3 --port /dev/cu.usbmodemXXXX --baud 1500000 \
-  write_flash 0x410000 data/font.vlw   # 字库刷到 font 分区
+  write_flash 0x410000 data/font.vlw   # flash the font partition
 ```
-改字体：`tools/generate_vlw.py` 的 `FONT_PATH`/`PIXEL`；改字号：`src/main.cpp` 顶部 `*_PX` 常量。
+Change the font in `tools/generate_vlw.py` (`FONT_PATH`/`PIXEL`); change render sizes via the `*_PX` constants at the top of `src/main.cpp`.
 
-## 操作
+## Usage
 
-**列表页**
-- 点文章 → 进入阅读（先「打开中…」即时反馈）
-- **侧键 → 联网同步**（右上角状态行：同步中… → ● 已更新 时间 / × 同步失败）。开机不自动同步，秒开即可读。
-- 底部两行：今日 / 累计 阅读时长 + 字数
+**List screen**
+- Tap an article → open it (instant "opening…" feedback)
+- Tap the ↻ icon (top-right) → sync. Sync runs on a **background task** — the UI stays responsive and you can open articles while it works. A cache-first auto-sync also fires shortly after boot (deferred if you're already reading).
+- Header shows battery and the last sync time (partial refresh, no full-screen flash)
 
-**阅读页**（顶部一条：左「< 列表」返回，右「已读 √」标记已读）
-- 点左 1/3：上一页 | 点右 2/3：下一页 / 末页则标记已读
-- 侧键：下一页 | 阅读进度自动记忆
+**Reader** (header: left "< 列表" back, right "已读 √" mark read)
+- Tap left third: previous page | right two-thirds: next page (past the end → mark read)
+- On the **last page** the bottom-right corner becomes **QR share**: tap it to show an offline-generated QR code of the original URL; tap anywhere to return
+- Reading progress is remembered per article
 
-**休眠**：空闲 `SLEEP_AFTER_MINUTES` 分钟 → 深睡，屏幕显示**当日黄历**（墨水屏零耗电常显），按侧键唤醒。
+**Sleep**
+- Idle for `SLEEP_AFTER_MINUTES` → deep sleep showing the **daily almanac** (zero-power e-ink hold); single-press the side key to wake
+- **Flip to sleep**: place the device face-down (held ~1.2 s) and it locks immediately — no countdown. Wake stays on the side key: neither the touch nor the IMU interrupt is wired to an RTC-wakeup-capable pin, so deep sleep can only be left via the hardware key.
 
-## 硬件 / 分区
+## Hardware / partitions
 
-PaperS3 = ESP32-S3R8（8MB 八线 PSRAM）+ 16MB Flash。官方平台无专用板型，用同款硅片的
-`m5stack-cores3` 画像编译（八线 PSRAM = `qio_opi`），运行时 `M5.begin()` 让 M5GFX 自动识别面板/触摸。
+PaperS3 = ESP32-S3R8 (8 MB octal PSRAM) + 16 MB flash. There's no dedicated board profile in the official platform, so we build against `m5stack-cores3` (same silicon, `qio_opi`) and let `M5.begin()` auto-detect the panel/touch at runtime.
 
-自定义分区表 `partitions_papers3.csv`：单 app(4MB) + `font` 原始分区(7.5MB) + LittleFS(~4.4MB，存缓存/统计)。
+Custom partition table `partitions_papers3.csv`: one 4 MB app + a 7.5 MB raw `font` partition + ~4.4 MB LittleFS (cache/stats).
 
-## 已实现
+## Implemented
 
-- 离线优先缓存（LittleFS）：列表 / 正文 / 阅读进度；**开机秒开、断网可读**
-- Wi-Fi 看书时关闭、温和重连（不 eraseap，避免路由器拒绝频繁重连）；离线标记已读下次同步补传
-- 抗锯齿 VLW 中文字库（flash mmap，零 RAM）
-- 阅读统计（今日/累计 时长+字数）、阅读进度记忆、任意页快速标已读
-- 同步状态可见（局部快刷右上角，不整屏闪）
-- 黄历休眠屏（同步时拉 `/api/almanac` 缓存）
-- 同步时清理"已在别处读完"的孤儿缓存
+- Offline-first cache (LittleFS): list / bodies / reading progress; instant boot, offline reading
+- Background (non-blocking) sync with per-article retry; failed bodies are reported in the status line and retried next sync
+- Wi-Fi off while reading; gentle reconnect (no eraseap, avoids router-side rejection of rapid reconnects); offline read-marks are queued and flushed on the next sync
+- Anti-aliased VLW CJK font (flash mmap, zero RAM)
+- Reading stats (today/total time + words), progress memory, quick mark-read from any page
+- Visible sync status (partial refresh of the header corner only)
+- Almanac standby screen (`/api/almanac` cached at sync time)
+- Orphan cleanup: cached articles read elsewhere are pruned at sync
+- QR share of the original URL, generated fully on-device (vendored [qrcodegen](https://www.nayuki.io/page/qr-code-generator-library))
+- Flip-to-sleep via the BMI270 accelerometer
 
-## 已知限制
+## Known limitations
 
-- TLS 用 `setInsecure()` 跳过证书校验（个人设备够用；要严格可改固定根证书）
-- 翻页/列表为整屏刷新（仅状态行做了局部刷新）
-- 字库覆盖 GB2312；生僻字/繁体可能缺字（显示空白）
-- 开机不自动同步（手动按侧键）；设备无 RTC 校时，"今日"按最近一次同步返回的日期界定
+- TLS uses `setInsecure()` (fine for a personal device; pin a root CA for strict checking)
+- Page turns / list redraws are full refreshes (only the status line uses partial refresh)
+- Font covers GB2312; rare/traditional characters may be missing (render blank)
+- The device clock isn't set from an RTC sync; "today" for stats is defined by the date returned by the latest sync

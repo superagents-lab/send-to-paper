@@ -8,3 +8,6 @@
 # Subtrees carry their own .gitignore:
 #   server/.gitignore   → node_modules, .dev.vars*, .wrangler, dist, .tanstack, .env
 #   firmware/.gitignore → .pio/, src/config.h (WiFi creds)
+
+# local agent tooling
+.claude/

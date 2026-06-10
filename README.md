@@ -1,63 +1,63 @@
-# PaperS3 稍后读 / 电子书阅读器
+# PaperS3 Read-Later
 
-把网页文章一键推送到 [M5Stack PaperS3](https://docs.m5stack.com/en/core/PaperS3)（4.7" 墨水屏，ESP32-S3）上离线阅读。
-体验类似 Send-to-Kindle：手机分享菜单发出 → 云端**抓取正文 + AI 翻译/摘要** → 设备联网取下来翻页读。
+Push web articles to an [M5Stack PaperS3](https://docs.m5stack.com/en/core/PaperS3) (4.7" e-ink, ESP32-S3) for offline reading.
+It works like Send-to-Kindle: share from your phone → the cloud **extracts the article and translates/summarizes it with AI** → the device syncs over Wi-Fi and you read it page by page.
 
-**线上：** https://papers3.fatwang2.com （网页可添加/阅读文章、对照原文与译文）
-
-## 架构
+## Architecture
 
 ```
- 手机/电脑                        云服务 (Cloudflare Workers)                    PaperS3 设备
-┌──────────┐  分享 URL   ┌──────────────────────────────────┐  Wi-Fi 拉取  ┌────────────────┐
-│ 分享菜单  │ ──POST──▶  │ 1. 抓正文 (search1api crawl)        │ ◀──GET───   │ 缓存秒开列表     │
-│iOS快捷指令│            │ 2. Qwen3 异步翻译/摘要/整理 (cron)    │             │ 墨水屏分页阅读   │
-└──────────┘            │ 3. D1 队列 + 设备 API + 网页阅读     │  ──POST──▶  │ 离线缓存/统计    │
-                        └──────────────────────────────────┘  标记已读    │ 黄历休眠屏       │
-                                                                          └────────────────┘
+ Phone / Desktop                Cloud (Cloudflare Workers)                PaperS3 device
+┌──────────────┐  share URL  ┌────────────────────────────────┐  Wi-Fi   ┌──────────────────┐
+│ Share sheet   │ ──POST──▶  │ 1. Extract content (crawler)    │ ◀─GET──  │ Instant cached    │
+│ iOS Shortcut  │            │ 2. Async AI translate/summarize │          │ list, paged e-ink │
+└──────────────┘            │ 3. D1 queue + device API + web  │ ──POST─▶ │ reading, offline  │
+                            └────────────────────────────────┘  read    │ cache, stats      │
+                                                                         └──────────────────┘
 ```
 
-## 目录
+## Layout
 
-| 目录 | 内容 | 状态 |
-|------|------|------|
-| [`server/`](server/README.md) | 云服务端：TanStack Start + Cloudflare Workers + D1 + Workers AI。正文抓取、AI 翻译/摘要、文章队列、设备 REST API、网页阅读、iOS 快捷指令 | ✅ 上线 |
-| [`firmware/`](firmware/README.md) | 设备固件：PlatformIO + Arduino + M5Unified/M5GFX。列表、墨水屏分页阅读、离线缓存、阅读统计、黄历休眠屏、抗锯齿中文字库 | ✅ 真机运行 |
+| Directory | Contents |
+|-----------|----------|
+| [`server/`](server/README.md) | Cloud backend: TanStack Start + Cloudflare Workers + D1 + Workers AI. Article extraction, AI translation/summary, queue, device REST API, web reader, iOS Shortcut endpoint |
+| [`firmware/`](firmware/README.md) | Device firmware: PlatformIO + Arduino + M5Unified/M5GFX. List screen, paged e-ink reader, offline cache, background sync, reading stats, QR sharing, flip-to-sleep, almanac standby screen, anti-aliased CJK font |
 
-## 端到端流程
+## End-to-end flow
 
-1. **添加**：在任意 App 分享网页 → iOS 快捷指令 `POST /api/articles {url}` → 云端 5 秒内抓正文入队并返回（`status:queued`）。
-2. **处理**：后台（`waitUntil` + 每分钟 cron）用 Qwen3 把文章翻成中文（非中文）、生成中文摘要、整理排版。处理完才进入待读列表。
-3. **阅读**：设备开机秒开缓存列表；按侧键联网同步拉新文章并预缓存正文；点开文章墨水屏分页阅读，开头是 AI 摘要。
-4. **回收**：标记已读 → 设备本地缓存清理 + 队列移除；云端保留 30 天后自动删。
+1. **Add** — share a page from any app → iOS Shortcut `POST /api/articles {url}` → the server records the URL and returns within seconds (`status: queued`); crawling and AI processing continue in the background.
+2. **Process** — a background queue (`waitUntil` + per-minute cron) translates non-Chinese articles, generates a summary, and cleans up the layout. Only fully processed articles reach the device feed.
+3. **Read** — the device boots straight into its cached list; a background sync (which never blocks the UI) pulls new articles and pre-caches their bodies. Open an article and read offline; the AI summary leads the text.
+4. **Recycle** — mark as read → the device frees its local cache and the item leaves the queue; the server keeps read articles for 30 days, then a cron purges them.
 
-## 关键特性
+## Highlights
 
-**云端**
-- 正文抓取用自有 [search1api](https://www.search1api.com/) crawl 服务（能处理 JS 动态页），失败回退 Mozilla Readability。
-- **Workers AI（Qwen3-30B）异步处理**：英文/日文等翻译成中文、整理排版、开头加中文摘要；分块并行翻译；个人量级基本在每天免费额度内。
-- 网页阅读页可在「译文/整理」与「原文」间切换。
-- 黄历接口（`lunar-typescript`，离线算农历/干支/宜忌）供设备做休眠屏。
+**Cloud**
+- Content extraction via a crawl service that handles JS-heavy pages, with a Mozilla Readability fallback.
+- **Async Workers AI processing (Qwen3-30B)**: translates to Chinese, tidies the layout, prepends a summary; long articles are translated in parallel chunks. Personal-scale usage generally fits the free daily quota.
+- Web reader can switch between the processed translation and the original text.
+- Almanac endpoint (`lunar-typescript`, fully offline lunar calendar math) powers the device's standby screen.
 
-**设备**
-- **离线优先**：列表/正文/进度缓存在内部 Flash（LittleFS），开机秒开、断网可读。
-- **省电**：看书时 Wi-Fi 关闭；空闲深睡（~9µA），休眠屏显示当日**黄历**（墨水屏零耗电常显）。
-- **抗锯齿中文**：STHeiti 黑体生成的 VLW 字库，存独立 flash 分区、内存映射读取（零 RAM）。
-- **阅读统计**：今日/累计 时长 + 字数。
-- 任意页快速标已读、阅读进度记忆、同步状态可见（局部刷新）。
+**Device**
+- **Offline-first**: list, bodies, and reading progress cached on internal flash (LittleFS); boots instantly, reads without a network.
+- **Non-blocking sync**: all network work runs on a background task — you can open and read articles while the device syncs.
+- **Flip to sleep**: place the device face-down and it locks immediately (BMI270 accelerometer), no countdown.
+- **QR sharing**: on an article's last page, tap the bottom-right corner to show an offline-generated QR code of the original URL.
+- **Power**: Wi-Fi off while reading; deep sleep (~9 µA) when idle, with a zero-power almanac standby screen.
+- **Anti-aliased CJK text**: a VLW font stored in its own flash partition, memory-mapped (zero RAM).
+- Reading stats (today/total time + words), per-article progress memory, visible sync status via partial refresh.
 
-## 快速开始
+## Quick start
 
-**云服务**（详见 [server/README.md](server/README.md)）
+**Cloud** (see [server/README.md](server/README.md))
 ```bash
 cd server && npm install
 npx wrangler d1 migrations apply papers3-reader --local
 npm run dev          # http://localhost:3000
 ```
 
-**固件**（详见 [firmware/README.md](firmware/README.md)）
+**Firmware** (see [firmware/README.md](firmware/README.md))
 ```bash
 cd firmware
-cp src/config.example.h src/config.h   # 填 Wi-Fi（SERVER_BASE/token 已预置）
-pio run -t upload                       # 烧录（设备需进下载模式）
+cp src/config.example.h src/config.h   # fill in Wi-Fi, server URL, token
+pio run -t upload                       # flash (device must be in download mode)
 ```
