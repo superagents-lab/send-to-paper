@@ -59,9 +59,14 @@ export async function fetchedArticle(id: number, a: ExtractedArticle): Promise<v
 // user gets immediate feedback after submitting. The UI renders a status chip.
 export async function listArticles(
   status?: 'unread' | 'read',
+  readyOnly = false,
 ): Promise<ArticleSummary[]> {
   const where: string[] = []
   if (status) where.push('status = ?')
+  // readyOnly: the device caches bodies for offline reading, so only hand it
+  // articles whose content is actually there — done, or failed with the raw
+  // crawl as a fallback. In-progress items would cache as empty text.
+  if (readyOnly) where.push("proc IN ('done', 'failed') AND content != ''")
   const sql = `SELECT id, url, title, byline, excerpt, word_count, status, created_at, read_at, proc, attempts
                FROM articles
                ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
