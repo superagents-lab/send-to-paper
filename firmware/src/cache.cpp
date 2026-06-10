@@ -27,6 +27,7 @@ bool loadCachedFeed(std::vector<FeedItem>& out) {
     it.id = a["id"] | 0;
     it.title = a["title"] | "";
     it.byline = a["byline"] | "";
+    it.url = a["url"] | "";
     it.wordCount = a["wc"] | 0;
     out.push_back(it);
   }
@@ -41,6 +42,7 @@ void saveFeed(const std::vector<FeedItem>& feed) {
     o["id"] = it.id;
     o["title"] = it.title;
     o["byline"] = it.byline;
+    o["url"] = it.url;
     o["wc"] = it.wordCount;
   }
   File f = LittleFS.open(FEED_PATH, "w");

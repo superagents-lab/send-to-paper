@@ -6,11 +6,13 @@ struct FeedItem {
   int id = 0;
   String title;
   String byline;
+  String url;  // original article URL (for the QR share screen)
   int wordCount = 0;
 };
 
-// Connect to Wi-Fi (from config.h). Blocks up to timeoutMs. Returns success.
-bool wifiConnect(uint32_t timeoutMs = 20000);
+// Connect to Wi-Fi (from config.h). Blocks up to timeoutMs total, split across
+// maxAttempts begin/retry cycles. Returns success.
+bool wifiConnect(uint32_t timeoutMs = 32000, int maxAttempts = 4);
 
 // Turn the Wi-Fi radio fully off to save power (offline reading).
 void wifiOff();

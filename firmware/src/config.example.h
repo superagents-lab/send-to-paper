@@ -7,8 +7,8 @@
 #define WIFI_PASS "your-wifi-password"
 
 // --- Reader service ---
-// No trailing slash.
-#define SERVER_BASE "https://papers3.fatwang2.com"
+// Your deployed server, no trailing slash.
+#define SERVER_BASE "https://your-domain.example.com"
 // The READER_TOKEN you set as a Cloudflare secret.
 #define READER_TOKEN "your-reader-token"
 

@@ -11,10 +11,12 @@
 #include <LittleFS.h>
 #include <esp_partition.h>
 #include <ArduinoJson.h>
+#include <math.h>
 #include <vector>
 #include "api.h"
 #include "cache.h"
 #include "config.h"
+#include "qrcodegen.h"
 
 // ---- layout constants ----
 static const int MARGIN_X = 28;
@@ -50,7 +52,7 @@ static const int FOOTER_H = 84;    // bottom strip: pagination + battery
 static const uint32_t AUTO_SYNC_GRACE_MS = 1200;
 
 // ---- state ----
-enum Screen { SCREEN_LIST, SCREEN_READER };
+enum Screen { SCREEN_LIST, SCREEN_READER, SCREEN_QR };
 static Screen screen = SCREEN_LIST;
 
 static M5Canvas canvas(&M5.Display);
@@ -61,6 +63,7 @@ static int listRows = 0;  // how many items are actually drawn on the list
 
 static int curArticleId = 0;
 static String curTitle;
+static String curUrl;  // original URL of the open article (QR share)
 static std::vector<String> gLines;
 static int page = 0, totalPages = 1, linesPerPage = 1;
 
@@ -71,6 +74,15 @@ static String gSyncStatus;  // shown on the list: last sync result + time
 // are on the list and AUTO_SYNC_GRACE_MS has passed since we (re)entered it.
 static bool gNeedSync = false;
 static uint32_t gListEnteredMs = 0;  // millis when the list screen was last shown
+
+// Background sync (FreeRTOS task on core 0). The task does network + LittleFS
+// only; all drawing stays in loop(), which polls gSyncState and applies the
+// result. UI keeps responding while the radio works.
+enum SyncState { SYNC_IDLE, SYNC_RUNNING, SYNC_OK, SYNC_FAIL };
+static volatile SyncState gSyncState = SYNC_IDLE;
+static std::vector<FeedItem> gSyncFeed;  // task writes; loop reads after SYNC_OK
+static String gSyncNowStr;               // server time from the feed response
+static int gSyncMissing = 0;             // bodies that failed to download
 
 static int gListPage = 0;  // current list page (0-based)
 
@@ -395,8 +407,69 @@ static void drawReader() {
   canvas.setTextDatum(middle_center);
   canvas.drawString(String(page + 1) + " / " + totalPages, SW / 2, footY);
   canvas.setTextDatum(middle_right);
-  canvas.drawString(page + 1 >= totalPages ? "标记已读 >" : "下一页 >",
+  // last page: the bottom-right corner becomes the share button (QR of the
+  // original URL). Marking read stays on the header's "已读 √" and on the
+  // body-right tap past the end.
+  bool lastPage = page + 1 >= totalPages;
+  canvas.drawString(lastPage ? (curUrl.length() ? "扫码分享" : "标记已读 >")
+                             : "下一页 >",
                     SW - MARGIN_X, footY);
+  canvas.setTextDatum(top_left);
+  pushCanvas();
+}
+
+// ---------- QR share (offline, on-device) ----------
+
+// Full-screen QR code of the article's original URL. Generated entirely
+// on-device (vendored qrcodegen, pure compute). Tap anywhere to return.
+static void drawQrShare() {
+  if (curUrl.length() == 0) return;
+
+  // version 25 caps the URL at ~1k bytes — far above any sane article URL,
+  // and the two work buffers still fit comfortably on the stack (~1.7KB each).
+  static uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(25)];
+  static uint8_t tmp[qrcodegen_BUFFER_LEN_FOR_VERSION(25)];
+  bool ok = qrcodegen_encodeText(curUrl.c_str(), tmp, qr, qrcodegen_Ecc_MEDIUM,
+                                 qrcodegen_VERSION_MIN, 25,
+                                 qrcodegen_Mask_AUTO, true);
+  if (!ok) {
+    drawMessage("链接太长,无法生成二维码", true);
+    delay(1500);
+    drawReader();
+    return;
+  }
+
+  screen = SCREEN_QR;
+  canvas.fillSprite(TFT_WHITE);
+  canvas.setTextColor(TFT_BLACK, TFT_WHITE);
+
+  // article title up top, wrapped to at most the space above the code
+  useFont(UI_PX);
+  canvas.setTextDatum(top_center);
+  canvas.drawString(fit(curTitle.length() ? curTitle : String("分享原文"),
+                        SW - 2 * MARGIN_X),
+                    SW / 2, 64);
+  canvas.setTextDatum(top_left);
+
+  int n = qrcodegen_getSize(qr);
+  int scale = (SW - 160) / n;
+  if (scale < 2) scale = 2;
+  if (scale > 14) scale = 14;
+  int qsize = n * scale;
+  int x0 = (SW - qsize) / 2;
+  int y0 = (SH - qsize) / 2;
+  // quiet zone comes free: the canvas is already white
+  for (int yy = 0; yy < n; yy++)
+    for (int xx = 0; xx < n; xx++)
+      if (qrcodegen_getModule(qr, xx, yy))
+        canvas.fillRect(x0 + xx * scale, y0 + yy * scale, scale, scale,
+                        TFT_BLACK);
+
+  useFont(UI_PX);
+  canvas.setTextDatum(bottom_center);
+  canvas.drawString("扫码打开原文", SW / 2, y0 + qsize + 70);
+  useFont(20);
+  canvas.drawString("点击任意处返回", SW / 2, SH - 40);
   canvas.setTextDatum(top_left);
   pushCanvas();
 }
@@ -576,20 +649,12 @@ static void drawStatusOnly() {
   M5.Display.clearClipRect();
 }
 
-// partialStart=true: we're already on the list, so flip the status to "同步中…"
-// with a partial refresh. false: caller already drew the full list (boot).
-static void syncNow(bool partialStart = true) {
-  lastActivity = millis();  // a sync counts as activity (don't sleep right after)
-  if (partialStart) {
-    gSyncStatus = "同步中…";
-    drawStatusOnly();
-  }
+// The network half of a sync — runs on the background task, never draws.
+static void syncTaskBody() {
   if (!wifiConnect()) {
     Serial.println("[sync] wifi FAILED");
     wifiOff();
-    gSyncStatus = "同步失败";
-    saveSyncStatus(gSyncStatus);
-    drawStatusOnly();  // list unchanged — only the status line needs updating
+    gSyncState = SYNC_FAIL;
     return;
   }
   Serial.print("[wifi] connected, IP=");
@@ -607,33 +672,28 @@ static void syncNow(bool partialStart = true) {
   if (!apiGetFeed(fresh, now)) {
     Serial.println("[feed] fetch FAILED");
     wifiOff();
-    gSyncStatus = "同步失败";
-    saveSyncStatus(gSyncStatus);
-    drawStatusOnly();  // list unchanged — only the status line needs updating
+    gSyncState = SYNC_FAIL;
     return;
   }
-  feed = fresh;
-  saveFeed(feed);
-  // compact header status: time-only (drop the date) so it fits the right zone
-  // beside the centered battery readout.
-  String hm = now;
-  int sp = hm.lastIndexOf(' ');
-  if (sp >= 0) hm = hm.substring(sp + 1);
-  gSyncStatus = "更新 " + (hm.length() ? hm : String("成功"));
-  saveSyncStatus(gSyncStatus);
-  if (now.length() >= 5) statsRollover(now.substring(0, 5));  // "MM-DD" — reset "today"
-  Serial.printf("[feed] %d articles @ %s\n", (int)feed.size(), now.c_str());
+  Serial.printf("[feed] %d articles @ %s\n", (int)fresh.size(), now.c_str());
 
-  // 3) prefetch bodies we don't have yet
+  // 3) prefetch bodies we don't have yet (one retry per article — a transient
+  // failure here used to mean "looks synced but won't open offline")
+  int missing = 0;
   std::vector<int> ids;
-  for (const FeedItem& it : feed) {
+  for (const FeedItem& it : fresh) {
     ids.push_back(it.id);
     if (hasArticle(it.id)) continue;
     String text;
-    if (apiGetArticleText(it.id, text)) {
+    bool ok = apiGetArticleText(it.id, text) ||
+              apiGetArticleText(it.id, text);
+    if (ok) {
       saveArticle(it.id, text);
       Serial.printf("[sync] cached article %d (%d bytes)\n", it.id,
                     (int)text.length());
+    } else {
+      missing++;
+      Serial.printf("[sync] article %d body FAILED\n", it.id);
     }
   }
   pruneArticles(ids);  // drop cache for articles read elsewhere (web)
@@ -646,24 +706,96 @@ static void syncNow(bool partialStart = true) {
   }
 
   wifiOff();  // sync done — radio off to save power while reading
-  drawList();
+  gSyncFeed = fresh;
+  gSyncNowStr = now;
+  gSyncMissing = missing;
+  gSyncState = SYNC_OK;
+}
+
+static void syncTask(void*) {
+  syncTaskBody();
+  vTaskDelete(nullptr);
+}
+
+// Kick off a background sync. UI stays live; loop() applies the result.
+static void syncNow(bool partialStart = true) {
+  if (gSyncState == SYNC_RUNNING) return;
+  lastActivity = millis();  // a sync counts as activity (don't sleep right after)
+  if (partialStart && screen == SCREEN_LIST) {
+    gSyncStatus = "同步中…";
+    drawStatusOnly();
+  }
+  gSyncState = SYNC_RUNNING;
+  // 16KB stack: TLS handshake + JSON parsing happen on this task. Core 0 —
+  // the Arduino loop (touch + drawing) stays on core 1.
+  if (xTaskCreatePinnedToCore(syncTask, "sync", 16384, nullptr, 1, nullptr, 0) !=
+      pdPASS) {
+    gSyncState = SYNC_FAIL;
+  }
+}
+
+// Apply a finished background sync on the UI side (called from loop()).
+static void applySyncResult() {
+  // Articles marked read on-device while the sync ran are queued in
+  // pending.txt — hide them from the fresh list so they don't pop back.
+  std::vector<int> pend = getPendingReads();
+  std::vector<FeedItem> fresh;
+  for (const FeedItem& it : gSyncFeed) {
+    bool hide = false;
+    for (int id : pend)
+      if (id == it.id) { hide = true; break; }
+    if (!hide) fresh.push_back(it);
+  }
+  feed = fresh;
+  saveFeed(feed);
+  gSyncFeed.clear();
+  // compact header status: time-only (drop the date) so it fits the right zone
+  // beside the centered battery readout.
+  String hm = gSyncNowStr;
+  int sp = hm.lastIndexOf(' ');
+  if (sp >= 0) hm = hm.substring(sp + 1);
+  gSyncStatus = "更新 " + (hm.length() ? hm : String("成功"));
+  if (gSyncMissing > 0) gSyncStatus += " 缺" + String(gSyncMissing);
+  saveSyncStatus(gSyncStatus);
+  if (gSyncNowStr.length() >= 5)
+    statsRollover(gSyncNowStr.substring(0, 5));  // "MM-DD" — reset "today"
+  if (screen == SCREEN_LIST) drawList();
+  // in the reader: nothing to repaint now — the list redraws on return
 }
 
 static void openArticle(int idx) {
   if (idx < 0 || idx >= (int)feed.size()) return;
   curArticleId = feed[idx].id;
   curTitle = feed[idx].title;
+  curUrl = feed[idx].url;
   gCurWordCount = feed[idx].wordCount;
 
   drawMessage("打开中…", true);  // instant feedback (fast e-ink refresh)
 
   String text;
+  if (!hasArticle(curArticleId) && gSyncState == SYNC_RUNNING) {
+    // the background sync is probably downloading this body right now —
+    // wait for it instead of opening a second connection. Tap to cancel.
+    drawMessage("同步中,正在获取文章…", true);
+    uint32_t start = millis();
+    while (gSyncState == SYNC_RUNNING && !hasArticle(curArticleId) &&
+           millis() - start < 30000) {
+      M5.update();
+      if (M5.Touch.getDetail().wasPressed()) {
+        drawList();
+        return;
+      }
+      delay(100);
+    }
+  }
   if (hasArticle(curArticleId)) {
     loadArticle(curArticleId, text);  // offline, instant
   } else {
-    // not cached yet — fetch on demand
+    // not cached yet — fetch on demand. One short Wi-Fi attempt only: this
+    // path runs in the UI loop, and the old 4×8s retry ladder froze the
+    // screen on "加载文章…" for half a minute when offline.
     drawMessage("加载文章…");
-    if (!apiGetArticleText(curArticleId, text)) {
+    if (!wifiConnect(8000, 1) || !apiGetArticleText(curArticleId, text)) {
       wifiOff();
       drawMessage("文章未缓存且无网络");
       delay(1500);
@@ -763,8 +895,51 @@ static void onReaderTap(int x, int y) {
     }
     return;
   }
+  // last page: the bottom-right footer corner is the share button (a bit of
+  // extra height above the footer line for a comfortable e-ink hit area)
+  if (page + 1 >= totalPages && curUrl.length() && x > SW * 2 / 3 &&
+      y >= SH - 90) {
+    drawQrShare();
+    return;
+  }
   if (x < SW / 3) readerPrev();
   else readerNext();
+}
+
+// ---------- sleep ----------
+
+static void goToSleep() {
+  Serial.println("[sleep] cover + deep sleep");
+  accrueReadingTime();  // count time if we dozed off while reading
+  wifiOff();  // radio is normally already off; safety
+  drawSleepCover();  // always shows a standby screen, then zero-power hold
+  M5.Power.deepSleep();
+}
+
+// Flip-to-sleep (FAT-705): place the device face-down and it locks right away
+// instead of waiting out the inactivity timer. Polls the BMI270 at ~4Hz; the
+// posture must hold ~1.2s so a quick re-grab doesn't trigger it.
+// (Wake stays on the side key: GT911/IMU interrupts aren't on RTC-wakeup-capable
+// pins, so deep sleep can only be left via the hardware key.)
+static void checkFlipSleep() {
+  static uint32_t lastPoll = 0;
+  static uint32_t faceDownSince = 0;
+  if (millis() - lastPoll < 250) return;
+  lastPoll = millis();
+
+  float ax, ay, az;
+  if (!M5.Imu.getAccel(&ax, &ay, &az)) return;
+  // face-down and roughly flat: gravity pulls -1g on Z, little tilt on X/Y
+  bool faceDown = az < -0.75f && fabsf(ax) < 0.45f && fabsf(ay) < 0.45f;
+  if (!faceDown) {
+    faceDownSince = 0;
+    return;
+  }
+  if (faceDownSince == 0) {
+    faceDownSince = millis();
+    return;
+  }
+  if (millis() - faceDownSince >= 1200) goToSleep();
 }
 
 // ---------- arduino ----------
@@ -807,6 +982,10 @@ void setup() {
     Serial.printf("[font] vlw %s\n", gHasVlw ? "loaded(mmap)" : "absent->efont");
   }
 
+  // BMI270 (flip-to-sleep). M5.begin probes it over I2C; just report.
+  Serial.printf("[imu] %s\n",
+                M5.Imu.isEnabled() ? "enabled (flip-to-sleep on)" : "absent");
+
   // Boot: show the cached list instantly, then refresh in the background.
   // Reading never waits on the network — the sync is deferred while you're in
   // an article and runs when you return to the list (see loop()).
@@ -829,7 +1008,19 @@ void loop() {
   if (t.wasPressed()) {
     lastActivity = millis();
     if (screen == SCREEN_LIST) onListTap(t.x, t.y);
+    else if (screen == SCREEN_QR) drawReader();  // tap anywhere: back
     else onReaderTap(t.x, t.y);
+  }
+
+  // Background sync finished? Apply its result on the UI side.
+  if (gSyncState == SYNC_OK) {
+    gSyncState = SYNC_IDLE;
+    applySyncResult();
+  } else if (gSyncState == SYNC_FAIL) {
+    gSyncState = SYNC_IDLE;
+    gSyncStatus = "同步失败";
+    saveSyncStatus(gSyncStatus);
+    if (screen == SCREEN_LIST) drawStatusOnly();
   }
 
   // NOTE: PaperS3's side key is a hardware power/reset key — M5.BtnPWR can't be
@@ -846,15 +1037,13 @@ void loop() {
     syncNow();
   }
 
-  // inactivity -> deep sleep. Leave the current page on screen: e-ink holds
-  // the image with zero power, so don't waste a refresh on a sleep notice.
+  // flip the device face-down -> lock right away (no countdown)
+  checkFlipSleep();
+
+  // inactivity -> deep sleep with the almanac standby cover
   if (SLEEP_AFTER_MINUTES > 0 &&
       millis() - lastActivity > (uint32_t)SLEEP_AFTER_MINUTES * 60000UL) {
-    Serial.println("[sleep] cover + deep sleep");
-    accrueReadingTime();  // count time if we dozed off while reading
-    wifiOff();  // radio is normally already off; safety
-    drawSleepCover();  // always shows a standby screen, then zero-power hold
-    M5.Power.deepSleep();
+    goToSleep();
   }
 
   delay(20);

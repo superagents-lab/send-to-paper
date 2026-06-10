@@ -6,7 +6,7 @@
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 
-bool wifiConnect(uint32_t timeoutMs) {
+bool wifiConnect(uint32_t timeoutMs, int maxAttempts) {
   if (WiFi.status() == WL_CONNECTED) return true;
 
   WiFi.persistent(false);
@@ -16,9 +16,9 @@ bool wifiConnect(uint32_t timeoutMs) {
   // Gentle connect: reuse saved config (no eraseap) — repeatedly tearing the
   // association down and re-authenticating makes some routers reject rapid
   // reconnects (Reason 8 ASSOC_LEAVE). Only soft-disconnect between retries.
-  const int attempts = 4;
+  const int attempts = maxAttempts < 1 ? 1 : maxAttempts;
   uint32_t perTry = timeoutMs / attempts;
-  if (perTry < 8000) perTry = 8000;
+  if (perTry < 6000) perTry = 6000;
   for (int i = 0; i < attempts; i++) {
     if (i > 0) {
       WiFi.disconnect(false);  // soft — keep config, just retry
@@ -72,6 +72,7 @@ bool apiGetFeed(std::vector<FeedItem>& out, String& nowOut) {
   filter["articles"][0]["id"] = true;
   filter["articles"][0]["title"] = true;
   filter["articles"][0]["byline"] = true;
+  filter["articles"][0]["url"] = true;
   filter["articles"][0]["word_count"] = true;
 
   JsonDocument doc;
@@ -87,6 +88,7 @@ bool apiGetFeed(std::vector<FeedItem>& out, String& nowOut) {
     item.id = a["id"] | 0;
     item.title = a["title"] | "";
     item.byline = a["byline"] | "";
+    item.url = a["url"] | "";
     item.wordCount = a["word_count"] | 0;
     out.push_back(item);
   }
