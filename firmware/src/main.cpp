@@ -651,6 +651,7 @@ static void drawStatusOnly() {
 
 // The network half of a sync — runs on the background task, never draws.
 static void syncTaskBody() {
+  Serial.printf("[sync] task start, free heap=%u\n", (unsigned)ESP.getFreeHeap());
   if (!wifiConnect()) {
     Serial.println("[sync] wifi FAILED");
     wifiOff();
@@ -714,6 +715,8 @@ static void syncTaskBody() {
 
 static void syncTask(void*) {
   syncTaskBody();
+  Serial.printf("[sync] task done, stack low-water %u bytes free\n",
+                (unsigned)uxTaskGetStackHighWaterMark(nullptr));
   vTaskDelete(nullptr);
 }
 
@@ -726,9 +729,10 @@ static void syncNow(bool partialStart = true) {
     drawStatusOnly();
   }
   gSyncState = SYNC_RUNNING;
-  // 16KB stack: TLS handshake + JSON parsing happen on this task. Core 0 —
-  // the Arduino loop (touch + drawing) stays on core 1.
-  if (xTaskCreatePinnedToCore(syncTask, "sync", 16384, nullptr, 1, nullptr, 0) !=
+  // 24KB stack: the TLS handshake + JSON parsing run on this task's stack
+  // (mbedTLS alone can eat ~10KB). Core 0 — the Arduino loop (touch +
+  // drawing) stays on core 1.
+  if (xTaskCreatePinnedToCore(syncTask, "sync", 24576, nullptr, 1, nullptr, 0) !=
       pdPASS) {
     gSyncState = SYNC_FAIL;
   }
@@ -929,8 +933,19 @@ static void checkFlipSleep() {
 
   float ax, ay, az;
   if (!M5.Imu.getAccel(&ax, &ay, &az)) return;
-  // face-down and roughly flat: gravity pulls -1g on Z, little tilt on X/Y
-  bool faceDown = az < -0.75f && fabsf(ax) < 0.45f && fabsf(ay) < 0.45f;
+
+  // measured on-device: lying flat FACE-UP reads az ≈ -1g, so face-down is
+  // az ≈ +1g. Roughly flat = little gravity on X/Y.
+  bool faceDown = az > 0.75f && fabsf(ax) < 0.45f && fabsf(ay) < 0.45f;
+
+  // low-rate accel trace for tuning thresholds over serial
+  static uint32_t lastLog = 0;
+  if (millis() - lastLog >= 2000) {
+    lastLog = millis();
+    Serial.printf("[imu] ax=%.2f ay=%.2f az=%.2f faceDown=%d\n", ax, ay, az,
+                  faceDown);
+  }
+
   if (!faceDown) {
     faceDownSince = 0;
     return;
