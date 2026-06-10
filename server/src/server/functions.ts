@@ -22,11 +22,11 @@ export const getArticleFn = createServerFn({ method: 'GET' })
 export const addArticleFn = createServerFn({ method: 'POST' })
   .inputValidator((d: { url: string }) => {
     const url = (d?.url || '').trim()
-    if (!url) throw new Error('请输入文章 URL')
+    if (!url) throw new Error('Please enter an article URL')
     try {
       return { url: new URL(url).toString() } // validate only; no network
     } catch {
-      throw new Error('URL 格式不正确')
+      throw new Error('Invalid URL')
     }
   })
   .handler(async ({ data }) => {

@@ -1,4 +1,4 @@
-# PaperS3 Reader — device firmware
+# Send to Paper — device firmware
 
 A read-later client for the M5Stack PaperS3. Boots instantly into the cached list → tap an article → paged e-ink reading → mark read. Idle? It deep-sleeps behind a daily almanac standby screen.
 

@@ -1,6 +1,6 @@
 {
-  "short_name": "PaperS3",
-  "name": "PaperS3 稍后读",
+  "short_name": "Send to Paper",
+  "name": "Send to Paper — read-later for e-ink",
   "icons": [
     {
       "src": "favicon.ico",

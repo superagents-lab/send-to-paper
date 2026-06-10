@@ -48,7 +48,7 @@ function App() {
       setUrl('')
       await router.invalidate()
     } catch (err) {
-      setError(String((err as Error).message || '添加失败'))
+      setError(String((err as Error).message || 'Failed to add'))
     } finally {
       setBusy(false)
     }
@@ -67,12 +67,12 @@ function App() {
   return (
     <main className="page-wrap mx-auto max-w-3xl px-4 pb-16 pt-12">
       <header className="mb-8">
-        <p className="island-kicker mb-2">PaperS3 阅读队列</p>
+        <p className="island-kicker mb-2">Send to Paper</p>
         <h1 className="display-title text-3xl font-bold tracking-tight text-[var(--sea-ink)] sm:text-4xl">
-          稍后读
+          Reading queue
         </h1>
         <p className="mt-2 text-sm text-[var(--sea-ink-soft)]">
-          粘贴文章链接 → 自动抽取正文 → 推送到墨水屏阅读。
+          Paste a link → the article is extracted and processed → read it on your e-ink device.
         </p>
       </header>
 
@@ -89,7 +89,7 @@ function App() {
           disabled={busy}
           className="rounded-xl bg-[var(--lagoon-deep)] px-5 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
         >
-          {busy ? '提交中…' : '添加'}
+          {busy ? 'Adding…' : 'Add'}
         </button>
       </form>
       {error && (
@@ -98,9 +98,9 @@ function App() {
         </p>
       )}
 
-      <Section title={`未读 (${unread.length})`}>
+      <Section title={`Unread (${unread.length})`}>
         {unread.length === 0 ? (
-          <Empty>队列空了，去添加一篇文章吧。</Empty>
+          <Empty>The queue is empty — add an article above.</Empty>
         ) : (
           unread.map((a) => (
             <Card
@@ -114,7 +114,7 @@ function App() {
       </Section>
 
       {read.length > 0 && (
-        <Section title={`已读 (${read.length})`}>
+        <Section title={`Read (${read.length})`}>
           {read.map((a) => (
             <Card
               key={a.id}
@@ -156,9 +156,9 @@ function Empty({ children }: { children: React.ReactNode }) {
 type Summary = Awaited<ReturnType<typeof listArticlesFn>>[number]
 
 const PROC_LABEL: Record<string, string> = {
-  fetching: '抓取中…',
-  pending: '翻译中…',
-  failed: '处理失败',
+  fetching: 'Fetching…',
+  pending: 'Translating…',
+  failed: 'Processing failed',
 }
 
 function Card({
@@ -178,8 +178,8 @@ function Card({
     ? [procLabel, fmtDate(a.created_at)]
     : [
         a.byline,
-        a.proc === 'failed' ? procLabel : `${a.word_count} 字`,
-        a.proc === 'failed' ? null : `约 ${readingMinutes(a.word_count)} 分钟`,
+        a.proc === 'failed' ? procLabel : `${a.word_count} words`,
+        a.proc === 'failed' ? null : `~${readingMinutes(a.word_count)} min`,
         fmtDate(a.created_at),
       ]
   return (
@@ -211,13 +211,13 @@ function Card({
           onClick={onToggle}
           className="rounded-lg border border-[rgba(23,58,64,0.2)] px-2.5 py-1 text-xs text-[var(--sea-ink)] transition hover:bg-black/5"
         >
-          {a.status === 'unread' ? '标记已读' : '标记未读'}
+          {a.status === 'unread' ? 'Mark read' : 'Mark unread'}
         </button>
         <button
           onClick={onDelete}
           className="rounded-lg border border-[rgba(23,58,64,0.2)] px-2.5 py-1 text-xs text-red-600 transition hover:bg-red-50"
         >
-          删除
+          Delete
         </button>
       </div>
     </article>

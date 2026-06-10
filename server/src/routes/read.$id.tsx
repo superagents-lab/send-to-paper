@@ -25,8 +25,8 @@ function ReadPage() {
   if (!article) {
     return (
       <main className="mx-auto max-w-3xl px-4 pt-12">
-        <Link to="/" className="text-sm text-[var(--lagoon-deep)]">‹ 返回列表</Link>
-        <p className="mt-8 text-[var(--sea-ink-soft)]">文章不存在。</p>
+        <Link to="/" className="text-sm text-[var(--lagoon-deep)]">‹ Back to list</Link>
+        <p className="mt-8 text-[var(--sea-ink-soft)]">Article not found.</p>
       </main>
     )
   }
@@ -45,42 +45,42 @@ function ReadPage() {
   return (
     <main className="mx-auto max-w-3xl px-4 pb-20 pt-10">
       <Link to="/" className="text-sm text-[var(--lagoon-deep)] no-underline">
-        ‹ 返回列表
+        ‹ Back to list
       </Link>
 
       <h1 className="mt-4 text-2xl font-bold tracking-tight text-[var(--sea-ink)] sm:text-3xl">
-        {article.title || '(无标题)'}
+        {article.title || '(untitled)'}
       </h1>
 
       <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--sea-ink-soft)]">
-        <span>{article.word_count} 字</span>
-        {article.proc === 'fetching' && <span>· 抓取中…</span>}
-        {article.proc === 'pending' && <span>· 翻译中…</span>}
-        {article.proc === 'failed' && <span>· 翻译失败（显示原文）</span>}
+        <span>{article.word_count} words</span>
+        {article.proc === 'fetching' && <span>· Fetching…</span>}
+        {article.proc === 'pending' && <span>· Translating…</span>}
+        {article.proc === 'failed' && <span>· Translation failed (showing original)</span>}
         <a
           href={article.url}
           target="_blank"
           rel="noreferrer"
           className="text-[var(--lagoon-deep)] no-underline hover:underline"
         >
-          · 原始链接 ↗
+          · Original link ↗
         </a>
       </p>
 
       {hasOriginal && (
         <div className="mt-5 flex gap-2">
           <button className={pill(tab === 'processed')} onClick={() => setTab('processed')}>
-            译文 / 整理
+            Translated
           </button>
           <button className={pill(tab === 'original')} onClick={() => setTab('original')}>
-            原文
+            Original
           </button>
         </div>
       )}
 
       <article className="mt-6">
         {article.proc === 'fetching' ? (
-          <p className="text-[var(--sea-ink-soft)]">正在抓取正文，稍后刷新…</p>
+          <p className="text-[var(--sea-ink-soft)]">Fetching the article — check back in a moment…</p>
         ) : (
           <Paragraphs text={body} />
         )}

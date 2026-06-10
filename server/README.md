@@ -1,4 +1,4 @@
-# PaperS3 Reader — cloud backend
+# Send to Paper — cloud backend
 
 The backend that pushes web articles to an M5Stack PaperS3 e-ink reader: extract content → AI translate/summarize → device API + web reader.
 
@@ -69,8 +69,8 @@ curl "localhost:3000/api/feed?token=$TOK"
    - URL: `https://your-domain.example.com/api/articles`
    - Method: **POST**; header `Authorization` = `Bearer <READER_TOKEN>`
    - Request body **JSON**, field `url` = **Shortcut Input**
-3. (Optional) add "Get Dictionary Value" for `title` + "Show Notification". Name it "Send to PaperS3".
-4. From any app: Share → Send to PaperS3.
+3. (Optional) add "Get Dictionary Value" for `title` + "Show Notification". Name it "Send to Paper".
+4. From any app: Share → Send to Paper.
 
 ## Deploy to Cloudflare
 
