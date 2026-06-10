@@ -3,6 +3,10 @@
 Send web articles to an [M5Stack PaperS3](https://docs.m5stack.com/en/core/PaperS3) (4.7" e-ink, ESP32-S3) for offline reading.
 It works like Send-to-Kindle: share from your phone → the cloud **extracts the article and translates/summarizes it with AI** → the device syncs over Wi-Fi and you read it page by page.
 
+| Reading queue | Reader (AI summary first) | Almanac standby |
+|:---:|:---:|:---:|
+| ![Article list](docs/screenshot-list.jpg) | ![Reader](docs/screenshot-reader.jpg) | ![Almanac standby screen](docs/screenshot-almanac.jpg) |
+
 ## Architecture
 
 ```
