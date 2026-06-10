@@ -32,7 +32,7 @@ It works like Send-to-Kindle: share from your phone → the cloud **extracts the
 ## Highlights
 
 **Cloud**
-- Content extraction via a crawl service that handles JS-heavy pages, with a Mozilla Readability fallback.
+- Content extraction via the [search1api](https://www.search1api.com/) crawl service (handles JS-heavy pages); failures are retried up to 3 times, then surfaced as `failed`.
 - **Async Workers AI processing (Qwen3-30B)**: translates to Chinese, tidies the layout, prepends a summary; long articles are translated in parallel chunks. Personal-scale usage generally fits the free daily quota.
 - Web reader can switch between the processed translation and the original text.
 - Almanac endpoint (`lunar-typescript`, fully offline lunar calendar math) powers the device's standby screen.

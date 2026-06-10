@@ -3,7 +3,7 @@
 The backend that pushes web articles to an M5Stack PaperS3 e-ink reader: extract content → AI translate/summarize → device API + web reader.
 
 - **Framework**: TanStack Start (React) · **Deploy**: Cloudflare Workers · **Storage**: D1 (SQLite)
-- **Extraction**: [search1api](https://www.search1api.com/) crawl (handles JS-heavy pages), falling back to `@mozilla/readability` + `linkedom`
+- **Extraction**: [search1api](https://www.search1api.com/) crawl (handles JS-heavy pages); no local fallback — failures are retried, then marked `failed`
 - **AI processing**: Cloudflare Workers AI (`@cf/qwen/qwen3-30b-a3b-fp8`), async translation/summary/cleanup
 - **Almanac**: `lunar-typescript` (offline lunar calendar / heavenly stems / daily activities)
 
@@ -35,7 +35,8 @@ Auth, either way: header `Authorization: Bearer <READER_TOKEN>` or query `?token
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/api/articles` | Enqueue. Body: JSON `{"url":"..."}` / form `url=` / plain-text URL. **Returns immediately** with `{id,title,status:"queued"}`; processing is async |
+| `POST` | `/api/articles` | Enqueue. Body: JSON `{"url":"..."}` / form `url=` / plain-text URL. **Returns `201` immediately** with `{id,status:"queued"}`; crawling + processing are async |
+| `GET`  | `/api/articles` | Full queue listing (admin/debug). `?status=read\|unread` |
 | `GET`  | `/api/feed` | Unread queue for the device — **only articles whose body is ready** (`done`, or `failed` with the raw crawl as fallback), so the device never caches an empty body. Includes each article's `url` (for the on-device QR share) and `now` (Beijing `MM-DD HH:MM` for the sync-status line). `?status=read\|all` |
 | `GET`  | `/api/articles/:id` | Full JSON for one article (`content` processed, `orig_content` original). `?format=text` returns plain text (title + body) for the firmware to stream |
 | `POST` | `/api/articles/:id/read` | Mark read; `?status=unread` to undo |
@@ -59,8 +60,8 @@ curl "localhost:3000/api/feed?token=$TOK"
 - Language detection by CJK character ratio: **non-Chinese → translated to Chinese in parallel chunks**; Chinese → kept as-is.
 - Both paths get a Chinese summary prepended and the layout tidied; titles are translated too (brand/product names stay in English).
 - Long texts make small models lazy when translated in one shot, so they are **chunked by paragraph** and stitched back. Translation runs with `enable_thinking: true` (better instruction following); title/summary with `false` (avoids thinking blocks eating the token budget).
-- 3 failed attempts → `proc = failed`; the original text is still served (no article is lost).
-- Triggers: `waitUntil(processPending(1))` fast path after `POST`, with a per-minute cron as backstop. The cron also purges read articles older than 30 days (`src/worker.ts` custom entry with `scheduled`).
+- 3 failed attempts → `proc = failed`. For translate-stage failures the original crawl text is still served; crawl-stage failures have no body, so the article shows as failed on the web and is excluded from the device feed.
+- Triggers: `waitUntil(processQueue(1))` fast path after `POST`, with a per-minute cron as backstop (`processQueue(5)`). The cron also purges read articles older than 30 days (`src/worker.ts` custom entry with `scheduled`).
 
 ## iOS Shortcut (one-tap send from the share sheet)
 
@@ -82,6 +83,6 @@ npx wrangler secret put SEARCH1API_TOKEN       # crawl service token
 npm run deploy
 ```
 
-`wrangler.jsonc` declares: the D1 binding `DB`, the AI binding `AI`, the per-minute cron, and the custom entry `src/worker.ts`. Set the `routes` entry to your own domain (or remove it to use the default `workers.dev` URL).
+`wrangler.jsonc` declares: the D1 binding `DB`, the AI binding `AI`, the per-minute cron, and the custom entry `src/worker.ts`. The default `workers.dev` URL works out of the box; to use your own domain, attach it in the Cloudflare dashboard (Workers → Settings → Domains & Routes) or add a `routes` entry.
 
 > ⚠️ Routes that read D1 must not be prerendered (bindings don't exist at build time) — the home and reader pages load data at runtime via loaders.
