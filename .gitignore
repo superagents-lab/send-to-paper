@@ -14,3 +14,6 @@
 
 # vendor datasheets (link to official docs instead)
 *.pdf
+
+# generated font (derived from a system font — not redistributable)
+firmware/data/*.vlw
