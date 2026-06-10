@@ -9,7 +9,6 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as AboutRouteImport } from './routes/about'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ReadIdRouteImport } from './routes/read.$id'
 import { Route as ApiFeedRouteImport } from './routes/api/feed'
@@ -18,11 +17,6 @@ import { Route as ApiAlmanacRouteImport } from './routes/api/almanac'
 import { Route as ApiArticlesIdRouteImport } from './routes/api/articles.$id'
 import { Route as ApiArticlesIdReadRouteImport } from './routes/api/articles.$id.read'
 
-const AboutRoute = AboutRouteImport.update({
-  id: '/about',
-  path: '/about',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
@@ -61,7 +55,6 @@ const ApiArticlesIdReadRoute = ApiArticlesIdReadRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/about': typeof AboutRoute
   '/api/almanac': typeof ApiAlmanacRoute
   '/api/articles': typeof ApiArticlesRouteWithChildren
   '/api/feed': typeof ApiFeedRoute
@@ -71,7 +64,6 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/about': typeof AboutRoute
   '/api/almanac': typeof ApiAlmanacRoute
   '/api/articles': typeof ApiArticlesRouteWithChildren
   '/api/feed': typeof ApiFeedRoute
@@ -82,7 +74,6 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/about': typeof AboutRoute
   '/api/almanac': typeof ApiAlmanacRoute
   '/api/articles': typeof ApiArticlesRouteWithChildren
   '/api/feed': typeof ApiFeedRoute
@@ -94,7 +85,6 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
-    | '/about'
     | '/api/almanac'
     | '/api/articles'
     | '/api/feed'
@@ -104,7 +94,6 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
-    | '/about'
     | '/api/almanac'
     | '/api/articles'
     | '/api/feed'
@@ -114,7 +103,6 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
-    | '/about'
     | '/api/almanac'
     | '/api/articles'
     | '/api/feed'
@@ -125,7 +113,6 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  AboutRoute: typeof AboutRoute
   ApiAlmanacRoute: typeof ApiAlmanacRoute
   ApiArticlesRoute: typeof ApiArticlesRouteWithChildren
   ApiFeedRoute: typeof ApiFeedRoute
@@ -134,13 +121,6 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/about': {
-      id: '/about'
-      path: '/about'
-      fullPath: '/about'
-      preLoaderRoute: typeof AboutRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/': {
       id: '/'
       path: '/'
@@ -219,7 +199,6 @@ const ApiArticlesRouteWithChildren = ApiArticlesRoute._addFileChildren(
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  AboutRoute: AboutRoute,
   ApiAlmanacRoute: ApiAlmanacRoute,
   ApiArticlesRoute: ApiArticlesRouteWithChildren,
   ApiFeedRoute: ApiFeedRoute,
