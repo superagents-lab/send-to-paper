@@ -1,72 +1,73 @@
-# 设备说明 · M5Stack PaperS3（C139）
+# Device reference · M5Stack PaperS3 (C139)
 
-> 本文档从 M5Stack 官方资料（`PaperS3.pdf`，更新于 2026-05-07）提炼，
-> 作为 papers3 固件开发与**未来扩展的能力边界**参考。设备本身能做什么，决定了我们能加什么功能。
+> Distilled from M5Stack's official material (PaperS3 datasheet, updated 2026-05-07) as a reference for firmware development and the **capability boundary for future features** — what the hardware offers determines what we can build. Official docs: https://docs.m5stack.com/en/core/PaperS3
 
-4.7" 触控墨水屏主控设备，定位低功耗显示与交互：IoT 监测 / 智能家居面板 / 电子标签 / 阅读。
+A 4.7" touch e-ink controller device aimed at low-power display and interaction: IoT monitoring / smart-home panels / e-labels / reading.
 
-## 核心参数
+## Core specs
 
-| 项 | 规格 |
-|----|------|
-| SoC | ESP32-S3R8，双核 Xtensa LX7，240MHz |
-| Flash / PSRAM | 16MB Flash + 8MB PSRAM（**需开 Octal 模式**，见软件栈注意） |
-| 无线 | 2.4GHz Wi-Fi（升级天线，开阔地约 111m） |
-| 电池 | 1800mAh 锂电池（三款里最大），充电芯片 LGS4056H |
-| 尺寸 / 重量 | 121.5 × 67.7 × 7.7mm / 89g（最薄） |
-| 供电 | USB Type-C 5V@500mA，支持 OTG/CDC/MSC |
-| 工作温度 | 0 ~ 40°C |
+| Item | Spec |
+|------|------|
+| SoC | ESP32-S3R8, dual-core Xtensa LX7, 240 MHz |
+| Flash / PSRAM | 16 MB flash + 8 MB PSRAM (**octal mode required**, see software notes) |
+| Wireless | 2.4 GHz Wi-Fi (upgraded antenna, ~111 m open field) |
+| Battery | 1800 mAh Li-ion (largest of the Paper family), LGS4056H charger |
+| Size / weight | 121.5 × 67.7 × 7.7 mm / 89 g (thinnest) |
+| Power | USB Type-C 5V@500mA, OTG/CDC/MSC |
+| Operating temp | 0–40 °C |
 
-## 能力清单（扩展边界）
+## Capability list (the feature boundary)
 
-这是 PaperS3 板载的全部可用能力——**papers3 未来能加的功能不会超出这张表**。
+Everything the PaperS3 board offers — **future features cannot exceed this table**.
 
-| 能力 | 器件 | 接口 / 引脚 | 可以用来做什么 |
-|------|------|------------|----------------|
-| **墨水屏** | EPD_ED047TC1，4.7"，960×540，**16 级灰度** | ESP32-S3 直驱并口：DB0-7 = G6/G14/G7/G12/G9/G11/G8/G10，XSTL G13 / XLE G15 / SPV G17 / CKV G18 / PWR G45 | 文章分页阅读、休眠常显屏。16 级灰度比纯黑白细腻；支持局部刷新 |
-| **电容触摸** | GT911，两点触控 + 手势 | I²C，INT G48 | 翻页、点选、手势（**目前未用**，可加触控翻页） |
-| **IMU / 陀螺仪** | BMI270 | I²C `0x68` | 抬手唤醒、翻转手势、姿态（**目前未充分用**） |
-| **物理按键 ×1** | 侧键 | — | 开关机 / 复位 / 下载 / 联网同步（已用）。⚠️ 仅一个键，交互预算紧 |
-| **蜂鸣器** | 板载无源蜂鸣器 | BUZ_PWM | 提示音（**目前未用**） |
-| **RTC** | BM8563 | I²C `0x51` | 深睡定时唤醒（已用于休眠屏）、本地时间 |
-| **microSD** | — | CS G47 / SCK G39 / MOSI G38 / MISO G40 | 外部存储扩展（**目前未用**，正文缓存当前在内部 LittleFS） |
-| **电池检测** | ADC | ADC_VBAT (G21) | 实时电量监测、健康管理 |
-| **电源控制** | PMS150G | — | 开关机与下载控制 |
+| Capability | Part | Interface / pins | What it enables |
+|------------|------|------------------|-----------------|
+| **E-ink panel** | EPD_ED047TC1, 4.7", 960×540, **16-level grayscale** | ESP32-S3 direct parallel: DB0-7 = G6/G14/G7/G12/G9/G11/G8/G10, XSTL G13 / XLE G15 / SPV G17 / CKV G18 / PWR G45 | Paged reading, zero-power standby display. 16 grays beat pure B/W; partial refresh supported |
+| **Capacitive touch** | GT911, 2-point + gestures | I²C, INT G48 | Page turns, taps, gestures (**gestures unused so far**) |
+| **IMU / gyro** | BMI270 | I²C `0x68` | Flip gestures, posture detection (**used for flip-to-sleep**; raise-to-wake not possible from deep sleep, see note) |
+| **Physical key ×1** | Side key | — | Power on/off / reset / download mode. ⚠️ Only one key, hardware-controlled (PMS150G) — not readable in software |
+| **Buzzer** | Onboard passive buzzer | BUZ_PWM | Notification tones (**unused**) |
+| **RTC** | BM8563 | I²C `0x51` | Timed deep-sleep wake, local time |
+| **microSD** | — | CS G47 / SCK G39 / MOSI G38 / MISO G40 | External storage (**unused**; article cache lives on internal LittleFS) |
+| **Battery gauge** | ADC | ADC_VBAT (G21) | Battery level monitoring |
+| **Power control** | PMS150G | — | Power on/off and download control |
 
-### 扩展接口
+> Deep-sleep wake note: ESP32-S3 deep sleep can only be woken by RTC GPIOs (0–21). Neither the GT911 touch INT (G48) nor the BMI270 INT is wired to one, so the only way out of deep sleep is the side key (hardware reset) or an RTC timer.
 
-| 接口 | 引脚 | 说明 |
-|------|------|------|
-| HC1.25-4PLT（PORT.CUSTOM / Grove） | GND / 3V3 / G1 / G2 | 3v3 + GND + 2×GPIO，背面开放口，扩展传感器 |
-| USB 供电检测 | USB_DET G5 | 电压 >0.2V 即识别为 USB 接入 |
+### Expansion ports
 
-## 功耗 / 续航参考
+| Port | Pins | Notes |
+|------|------|-------|
+| HC1.25-4PLT (PORT.CUSTOM / Grove) | GND / 3V3 / G1 / G2 | 3V3 + GND + 2× GPIO, open port on the back for sensors |
+| USB power detect | USB_DET G5 | >0.2 V on the pin = USB attached |
 
-| 状态 | 电流 @4.2V |
-|------|-----------|
-| 低功耗（主电关、陀螺仪低功耗） | 9.28µA |
-| 待机（主电关、陀螺仪开） | 949.58µA |
-| 工作（主电开） | 154.02mA |
+## Power / battery life
 
-> 1800mAh + 9.28µA 深睡是三款里续航最优的。看书时关 Wi-Fi、空闲深睡、墨水屏休眠常显——这套省电模型已落地。
+| State | Current @4.2 V |
+|-------|----------------|
+| Low power (main rail off, gyro low-power) | 9.28 µA |
+| Standby (main rail off, gyro on) | 949.58 µA |
+| Active (main rail on) | 154.02 mA |
 
-## 软件栈
+> 1800 mAh + 9.28 µA deep sleep gives the best battery life in the Paper family. Wi-Fi off while reading, deep sleep when idle, zero-power e-ink standby — this power model is what the firmware implements.
 
-- 框架：Arduino + M5Unified + M5GFX；墨水屏驱动用 **EPDIY ≥ 2.0.0**
-- PlatformIO：`board = esp32-s3-devkitm-1`，`flash_size = 16MB`，`memory_type = qio_opi`，LittleFS（放 VLW 字库）
-- ⚠️ **开发注意**：必须开 PSRAM 且设为 **Octal** 模式；EPDIY 需 2.0.0+
+## Software stack
 
-## 下载模式 / 开关机
+- Framework: Arduino + M5Unified + M5GFX; e-ink driver requires **EPDIY ≥ 2.0.0**
+- PlatformIO: `board = esp32-s3-devkitm-1` profile family, `flash_size = 16MB`, `memory_type = qio_opi`, LittleFS
+- ⚠️ **Dev note**: PSRAM must be enabled in **octal** mode; EPDIY needs 2.0.0+
 
-- 开机：单击侧键；关机：双击侧键
-- 下载模式：USB 连接 → 长按电源键 → 背面状态灯闪红 → 进入
+## Download mode / power
 
-## 注意事项（硬件）
+- Power on: single-press the side key; power off: double-press
+- Download mode: connect USB → long-press the side key → status LED on the back blinks red
 
-- ⚠️ **早期批次勿用 QC3.0/2.0 充电器**：USB 口 QC 协议时序问题，PD 高压可能损坏设备；v1.1/v1.2 及以上已修复。背面贴纸可查版本（v1.0 不印版本）。
-- 背面大平面注塑可能轻微自然弯曲，属正常结构特征，非电池问题。
+## Hardware caveats
 
-## 官方参考
+- ⚠️ **Don't use QC3.0/2.0 chargers on early batches**: a QC protocol timing issue on the USB port means PD high voltage can damage the device; fixed in v1.1/v1.2+. Check the sticker on the back (v1.0 has no version printed).
+- The large flat back panel may bow slightly — a normal structural artifact, not battery swelling.
 
-- [M5Stack PaperS3 文档](https://docs.m5stack.com/en/core/PaperS3)
-- 数据手册：ESP32-S3 / GT911 / EPD_ED047TC1
+## Official references
+
+- [M5Stack PaperS3 docs](https://docs.m5stack.com/en/core/PaperS3) (datasheet downloads live here)
+- Datasheets: ESP32-S3 / GT911 / EPD_ED047TC1

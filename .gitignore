@@ -11,3 +11,6 @@
 
 # local agent tooling
 .claude/
+
+# vendor datasheets (link to official docs instead)
+*.pdf
