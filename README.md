@@ -65,3 +65,5 @@ cd firmware
 cp src/config.example.h src/config.h   # fill in Wi-Fi, server URL, token
 pio run -t upload                       # flash (device must be in download mode)
 ```
+
+**Sending articles** — add them on the web UI, or set up the one-tap [iOS Shortcut](server/README.md#ios-shortcut-one-tap-send-from-the-share-sheet) so any page in your share sheet lands on the device.

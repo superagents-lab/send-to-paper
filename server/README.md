@@ -70,8 +70,8 @@ curl "localhost:3000/api/feed?token=$TOK"
    - URL: `https://your-domain.example.com/api/articles`
    - Method: **POST**; header `Authorization` = `Bearer <READER_TOKEN>`
    - Request body **JSON**, field `url` = **Shortcut Input**
-3. (Optional) add "Get Dictionary Value" for `title` + "Show Notification". Name it "Send to Paper".
-4. From any app: Share → Send to Paper.
+3. (Optional) add "Show Notification" with a static text like "Sent to Paper ✓". The response is just `{id,status:"queued"}` — crawling/translation run async, so there is no title to show yet.
+4. Name it "Send to Paper". From any app: Share → Send to Paper.
 
 ## Deploy to Cloudflare
 
